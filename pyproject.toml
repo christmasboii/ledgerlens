@@ -1,7 +1,7 @@
 [project]
 name = "ledgerlens"
 version = "0.1.0"
-description = "Agent that answers analyst questions from SEC filings, distilled into a small local model"
+description = "Free, local agent that answers analyst questions from SEC filings with cited, checked numbers"
 requires-python = ">=3.11"
 dependencies = [
   "httpx>=0.27",
@@ -11,11 +11,11 @@ dependencies = [
   "rank-bm25>=0.2.2",
   "pydantic>=2",
   "pyyaml>=6",
+  "numpy>=1.26",
+  "pypdf>=4",
 ]
 
 [project.optional-dependencies]
-embed = ["sentence-transformers>=3"]
-llm = ["anthropic>=0.40"]
 dev = ["pytest>=8"]
 
 [project.scripts]
