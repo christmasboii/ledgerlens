@@ -85,14 +85,20 @@ class EdgarClient:
     def filings(self, ticker: str, forms: tuple[str, ...] = ("10-K",), limit: int = 3) -> list[Filing]:
         cik = self.cik_for(ticker)
         sub = self._json(SUBMISSIONS_URL.format(cik=cik), f"submissions/{cik}.json")
-        recent = sub["filings"]["recent"]
+        pages = [sub["filings"]["recent"]]
+        older = [f["name"] for f in sub["filings"].get("files", [])]
         out: list[Filing] = []
-        for i, form in enumerate(recent["form"]):
-            if form in forms:
-                out.append(Filing(cik, ticker.upper(), form, recent["accessionNumber"][i],
-                                  recent["filingDate"][i], recent["reportDate"][i], recent["primaryDocument"][i]))
-                if len(out) >= limit:
-                    break
+        while pages:
+            block = pages.pop(0)
+            for i, form in enumerate(block["form"]):
+                if form in forms:
+                    out.append(Filing(cik, ticker.upper(), form, block["accessionNumber"][i],
+                                      block["filingDate"][i], block["reportDate"][i], block["primaryDocument"][i]))
+                    if len(out) >= limit:
+                        return out
+            if not pages and older:   # busy filers push old 10-Ks out of "recent" into extra pages
+                name = older.pop(0)
+                pages.append(self._json(f"https://data.sec.gov/submissions/{name}", f"submissions/{name}"))
         return out
 
     def document(self, filing: Filing) -> str:

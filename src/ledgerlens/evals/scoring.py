@@ -1,4 +1,4 @@
-"""Answer scoring. Numbers: relative tolerance after unit normalisation. Text: LLM judge (week 2)."""
+"""Answer scoring. Numbers: tolerance check after unit normalisation. Text answers: a local LLM judge."""
 from __future__ import annotations
 
 import re
@@ -10,7 +10,9 @@ _NUM = re.compile(r"(\()?\s*\$?\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*\)?\s*(%|perc
 
 def parse_number(text: str) -> float | None:
     """First number in `text`, with $ , ( ) and scale words handled. Percentages stay in percent units."""
-    m = _NUM.search(text.replace("\u2212", "-"))
+    if text is None:
+        return None
+    m = _NUM.search(str(text).replace("\u2212", "-"))
     if not m:
         return None
     paren, raw, unit = m.group(1), m.group(2), (m.group(3) or "").lower()
@@ -25,6 +27,38 @@ def numbers_match(pred: str, gold: str, rel_tol: float = 0.01) -> bool:
     p, g = parse_number(pred), parse_number(gold)
     if p is None or g is None:
         return False
-    if g == 0:
-        return abs(p) < 1e-9
-    return abs(p - g) / abs(g) <= rel_tol
+    return value_matches(p, g, rel_tol=rel_tol, scale_free=False)
+
+
+def value_matches(pred: float | None, gold: float, rel_tol: float | None = 0.01, abs_tol: float | None = None,
+                  scale_free: bool = True) -> bool:
+    """True if pred equals gold within tolerance. With scale_free, '1,577 million' and '1.577 billion' both
+    match a gold of 1577 (USD millions): pred is tried divided by 1, 1e3, 1e6 and 1e9."""
+    if pred is None or gold is None:
+        return False
+    scales = (1.0, 1e3, 1e6, 1e9) if scale_free else (1.0,)
+    for s in scales:
+        p = pred / s
+        if abs_tol is not None and abs(p - gold) <= abs_tol:
+            return True
+        if rel_tol is not None:
+            if gold == 0 and abs(p) < 1e-9:
+                return True
+            if gold != 0 and abs(p - gold) / abs(gold) <= rel_tol:
+                return True
+    return False
+
+
+JUDGE_PROMPT = """You grade answers to financial questions. Compare the candidate with the reference.
+Mark CORRECT if the candidate states the same facts and numbers as the reference (rounding and wording may differ,
+extra correct detail is fine). Mark WRONG if a number or fact differs, it is missing, or the candidate refuses.
+Question: {q}
+Reference answer: {gold}
+Candidate answer: {pred}
+Reply with one word: CORRECT or WRONG."""
+
+
+def judge(llm, question: str, gold: str, pred: str) -> bool:
+    r = llm.chat([{"role": "user", "content": JUDGE_PROMPT.format(q=question, gold=gold, pred=pred)}])
+    text = re.sub(r"<think>.*?</think>", "", r.content, flags=re.DOTALL).upper()
+    return "CORRECT" in text and "WRONG" not in text

@@ -1,0 +1,121 @@
+"""Tools the agent can call. Every result carries source ids so answers can cite them."""
+from __future__ import annotations
+
+import ast
+import math
+import operator
+
+import duckdb
+
+from . import companies
+from .facts import METRICS, fiscal_value
+from .search import HybridIndex
+
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Mod: operator.mod}
+_FUNCS = {"abs": abs, "round": round, "min": min, "max": max, "sqrt": math.sqrt}
+
+
+def safe_eval(expr: str) -> float:
+    """Arithmetic only: numbers, + - * / ** %, parentheses and a few functions. No names, no attributes."""
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+            if isinstance(node.op, ast.Pow) and abs(ev(node.right)) > 10:
+                raise ValueError("exponent too large")
+            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.operand))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCS:
+            return _FUNCS[node.func.id](*[ev(a) for a in node.args])
+        raise ValueError(f"not allowed: {ast.dump(node)[:60]}")
+    if len(expr) > 300:
+        raise ValueError("expression too long")
+    return float(ev(ast.parse(expr.replace(",", ""), mode="eval")))
+
+
+TOOL_SPECS = {
+    "search_filings": {
+        "type": "function", "function": {
+            "name": "search_filings",
+            "description": "Search the text of the companies' 10-K annual reports. Returns passages with source ids like [S1].",
+            "parameters": {"type": "object", "properties": {
+                "query": {"type": "string", "description": "What to look for, in plain words"},
+                "ticker": {"type": "string", "description": "Optional company ticker, e.g. AMD"},
+                "fiscal_year": {"type": "integer", "description": "Optional fiscal year of the report, e.g. 2022"}},
+                "required": ["query"]}}},
+    "get_financial_fact": {
+        "type": "function", "function": {
+            "name": "get_financial_fact",
+            "description": "Exact figure the company reported to the SEC (XBRL) for one fiscal year. Metrics: "
+                           + ", ".join(METRICS) + ". Values are in USD (EPS in USD per share).",
+            "parameters": {"type": "object", "properties": {
+                "ticker": {"type": "string"}, "metric": {"type": "string", "enum": list(METRICS)},
+                "fiscal_year": {"type": "integer"}},
+                "required": ["ticker", "metric", "fiscal_year"]}}},
+    "calculate": {
+        "type": "function", "function": {
+            "name": "calculate",
+            "description": "Evaluate an arithmetic expression, e.g. (1250-1116)/1116*100. Use it for every calculation.",
+            "parameters": {"type": "object", "properties": {"expression": {"type": "string"}},
+                           "required": ["expression"]}}},
+}
+
+
+class Toolbox:
+    def __init__(self, index: HybridIndex | None, facts_con: duckdb.DuckDBPyConnection | None,
+                 use_facts: bool = True, k: int = 4, max_chars: int = 1200):
+        self.index, self.con, self.k, self.max_chars = index, facts_con, k, max_chars
+        self.use_facts = use_facts and facts_con is not None
+        self.sources: dict[str, dict] = {}   # "S1" -> source record, for citation checks
+
+    def specs(self) -> list[dict]:
+        names = ["search_filings", "calculate"] + (["get_financial_fact"] if self.use_facts else [])
+        return [TOOL_SPECS[n] for n in names]
+
+    def _add_source(self, rec: dict) -> str:
+        sid = f"S{len(self.sources) + 1}"
+        self.sources[sid] = rec
+        return sid
+
+    def call(self, name: str, args: dict) -> str:
+        try:
+            if name == "search_filings":
+                return self.search_filings(**args)
+            if name == "get_financial_fact" and self.use_facts:
+                return self.get_financial_fact(**args)
+            if name == "calculate":
+                return f"{safe_eval(str(args.get('expression', ''))):.6g}"
+            return f"error: unknown tool {name}"
+        except (TypeError, ValueError, KeyError, ZeroDivisionError) as e:
+            return f"error: {e}"
+
+    def search_filings(self, query: str, ticker: str | None = None, fiscal_year: int | None = None) -> str:
+        if ticker and ticker.upper() not in companies.COMPANIES:
+            return f"error: {ticker} is not in the index. Companies: {', '.join(companies.COMPANIES)}"
+        hits = self.index.search(query, k=self.k, ticker=ticker, fiscal_year=int(fiscal_year) if fiscal_year else None)
+        if not hits:
+            return "no passages found"
+        out = []
+        for h in hits:
+            sid = self._add_source({"type": "passage", "chunk_id": h["chunk_id"], "doc_id": h.get("doc_id"),
+                                    "page": h.get("page"), "ticker": h["ticker"]})
+            where = f"page {h['page']}" if h.get("page") is not None else f"Item {h['item']}"
+            out.append(f"[{sid}] {h['ticker']} FY{h.get('fiscal_year')} 10-K, {where}:\n{h['text'][:self.max_chars]}")
+        return "\n\n".join(out)
+
+    def get_financial_fact(self, ticker: str, metric: str, fiscal_year: int) -> str:
+        t = ticker.upper()
+        if t not in companies.COMPANIES:
+            return f"error: {ticker} is not in the index"
+        if metric not in METRICS:
+            return f"error: unknown metric {metric}; choose from {', '.join(METRICS)}"
+        f = fiscal_value(self.con, t, metric, int(fiscal_year))
+        if not f:
+            return f"no reported {metric} for {t} FY{fiscal_year}"
+        sid = self._add_source({"type": "xbrl", "ticker": t, "metric": metric, "fiscal_year": int(fiscal_year), **f})
+        return (f"[{sid}] {t} {METRICS[metric]['label']} for the fiscal year ended {f['end_date']}: "
+                f"{f['value']:,.4g} {f['unit']} (XBRL {f['concept']}, filing {f['accession']})")

@@ -16,6 +16,9 @@ class Chunk:
     item_title: str
     text: str
     has_table: bool
+    doc_id: str = ""
+    page: int | None = None
+    fiscal_year: int | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -38,7 +41,7 @@ def _blocks(text: str) -> list[str]:
 
 
 def chunk_sections(sections: list[Section], ticker: str, form: str, period: str,
-                   max_words: int = 350) -> list[Chunk]:
+                   max_words: int = 350, doc_id: str = "", fiscal_year: int | None = None) -> list[Chunk]:
     chunks: list[Chunk] = []
     for sec in sections:
         if not sec.text:
@@ -49,7 +52,8 @@ def chunk_sections(sections: list[Section], ticker: str, form: str, period: str,
             if cur:
                 body = "\n".join(cur)
                 chunks.append(Chunk(f"{ticker}-{form}-{period}-{sec.item}-{len(chunks)}", ticker, form, period,
-                                    sec.item, sec.title, body, "|" in body))
+                                    sec.item, sec.title, body, "|" in body,
+                                    doc_id=doc_id or f"{ticker}-{form}-{period}", fiscal_year=fiscal_year))
             cur, n = [], 0
         for block in _blocks(sec.text):
             w = len(block.split())

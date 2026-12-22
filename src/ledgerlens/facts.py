@@ -42,3 +42,47 @@ def annual_value(con: duckdb.DuckDBPyConnection, ticker: str, concept: str, fisc
            ORDER BY filed DESC LIMIT 1""",
         [ticker.upper(), concept, fiscal_year_end]).fetchone()
     return row[0] if row else None
+
+
+# Metric -> XBRL concepts to try, in order (companies tag the same line item differently).
+METRICS: dict[str, dict] = {
+    "revenue": {"label": "total revenue", "unit": "USD", "concepts": [
+        "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
+        "RevenuesNetOfInterestExpense", "RevenueFromContractWithCustomerIncludingAssessedTax"]},
+    "net_income": {"label": "net income attributable to the company", "unit": "USD", "concepts": ["NetIncomeLoss"]},
+    "operating_income": {"label": "operating income", "unit": "USD", "concepts": ["OperatingIncomeLoss"]},
+    "gross_profit": {"label": "gross profit", "unit": "USD", "concepts": ["GrossProfit"]},
+    "rnd": {"label": "research and development expense", "unit": "USD", "concepts": [
+        "ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"]},
+    "operating_cash_flow": {"label": "net cash provided by operating activities", "unit": "USD", "concepts": [
+        "NetCashProvidedByUsedInOperatingActivities"]},
+    "capex": {"label": "capital expenditure (purchases of property, plant and equipment)", "unit": "USD", "concepts": [
+        "PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"]},
+    "total_assets": {"label": "total assets at fiscal year end", "unit": "USD", "concepts": ["Assets"]},
+    "total_liabilities": {"label": "total liabilities at fiscal year end", "unit": "USD", "concepts": ["Liabilities"]},
+    "cash": {"label": "cash and cash equivalents at fiscal year end", "unit": "USD", "concepts": [
+        "CashAndCashEquivalentsAtCarryingValue"]},
+    "long_term_debt": {"label": "long-term debt, non-current portion, at fiscal year end", "unit": "USD", "concepts": [
+        "LongTermDebtNoncurrent"]},
+    "eps_diluted": {"label": "diluted earnings per share", "unit": "USD/shares", "concepts": ["EarningsPerShareDiluted"]},
+}
+
+
+def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fiscal_year: int) -> dict | None:
+    """Value of `metric` for the fiscal year whose period ends in calendar year `fiscal_year`, as first
+    reported in a 10-K (so it matches that year's filing text, not a later restatement).
+
+    Duration metrics need a ~12-month period; balance-sheet metrics are instants. Returns
+    {"value", "concept", "end_date", "accession", "filed", "unit"} or None."""
+    spec = METRICS[metric]
+    for concept in spec["concepts"]:
+        row = con.execute(
+            """SELECT value, concept, end_date, accession, filed, unit FROM facts
+               WHERE ticker = ? AND concept = ? AND unit = ? AND form LIKE '10-K%'
+                 AND year(CAST(end_date AS DATE)) = ?
+                 AND (start_date IS NULL OR date_diff('day', CAST(start_date AS DATE), CAST(end_date AS DATE)) BETWEEN 350 AND 380)
+               ORDER BY end_date DESC, filed ASC LIMIT 1""",
+            [ticker.upper(), concept, spec["unit"], fiscal_year]).fetchone()
+        if row:
+            return dict(zip(["value", "concept", "end_date", "accession", "filed", "unit"], row))
+    return None

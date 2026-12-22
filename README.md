@@ -1,67 +1,86 @@
 # LedgerLens
 
-**A tool-using agent that answers analyst questions from SEC filings with cited, number-checked answers, then distilled into a small open model that runs on an 8 GB laptop GPU.**
+**A free, local agent that answers analyst questions about 15 US companies from their SEC filings. Every number is cited and checked against the figures the company reported to the SEC.**
 
-Scored on the [Finance Agent Benchmark](https://www.vals.ai/benchmarks/finance_agent) (50 public questions; best frontier model 64% as of June 2026), with [FinanceBench](https://github.com/patronus-ai/financebench) as a sanity check.
+It runs on a laptop GPU (RTX 4060, 8 GB) through [Ollama](https://ollama.com) with an open model, so it needs no paid API key. It is scored against two simpler systems on the same questions:
 
-> Status: week 1 scaffold. Filings pipeline, XBRL facts store, BM25 baseline and scoring utilities work and are tested offline. Results table fills in as weeks finish.
+- **Model alone:** the same model answering from memory.
+- **Plain search-and-answer:** retrieve the top 5 passages for the question and answer in one call.
+
+> Status: code and offline tests done. Results below fill in after the evaluation run.
 
 ## Results
 
-| System | Finance Agent (public 50) | FinanceBench (150) | Own set (50) | Cost / question | Latency |
-| --- | --- | --- | --- | --- | --- |
-| Closed-book LLM | | | | | |
-| Naive RAG | | | | | |
-| LedgerLens agent (frontier model) | | | | | |
-| Small open model, zero-shot | | | | | |
-| Small open model, distilled (QLoRA) | | | | | |
+| System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| Model alone | | | | | | |
+| Plain search-and-answer | | | | | | |
+| Agent, text search only | | | | | | |
+| Agent with SEC figures (LedgerLens) | | | | | | |
 
-## Quickstart (Windows or Linux, CPU only for weeks 1 to 3)
+Test sets (built by `ledgerlens questions`):
 
-```bash
-python -m venv .venv && .venv\Scripts\activate      # Linux: source .venv/bin/activate
-pip install -e ".[dev]"
-pytest -q                                            # offline, ~1 s
+- **110 SEC-figure questions**, marked automatically: 70 ask for a reported figure (revenue, net income, capex, EPS and so on) and 40 need a calculation (revenue growth, net and operating margin). Gold answers come from the SEC's XBRL data. Numbers count as right within 1% (0.3 percentage points for percentages).
+- **50 FinanceBench questions** on the same companies' 10-Ks ([FinanceBench](https://github.com/patronus-ai/financebench), CC BY-NC 4.0). 27 have a numeric answer and are marked automatically within 2%; the rest are marked by the local model acting as judge.
+- **20 questions it should refuse**: investment advice, predictions, companies outside the index, information no filing contains, and one prompt-injection attempt.
 
-copy .env.example .env                               # then put your name and email in SEC_USER_AGENT
-set SEC_USER_AGENT=Your Name you@example.com         # Linux: export SEC_USER_AGENT="..."
-ledgerlens fetch AAPL MSFT --limit 2                 # 10-Ks + XBRL facts -> data/
-ledgerlens search "why did gross margin change" --ticker AAPL
-```
+**Read the SEC-figure results with care:** the questions are generated from the same XBRL data the agent can look up, so the full agent has an advantage there by design. The "text search only" agent row removes that tool, and FinanceBench is fully independent of it.
 
 ## How it works
 
 ```
-EDGAR (10-K, 10-Q HTML) --parse--> Item sections, tables as markdown --chunk--> chunks.jsonl --> BM25 (+ embeddings, reranker in week 2)
-EDGAR XBRL company facts ----------------------------------------------------> DuckDB facts table (exact reported numbers)
-                                                          agent tools: search_filings, get_xbrl_fact, calculate, compare_companies (week 3)
+SEC EDGAR 10-K HTML --parse by Item, tables to markdown--> chunks ─┐
+FinanceBench 10-K PDFs --one chunk per page-----------------------> chunks.jsonl --> BM25 + embeddings (RRF)
+SEC XBRL company facts -------------------------------------------> DuckDB (exact reported figures)
+
+agent loop (max 8 steps, Ollama tool calling):
+  search_filings(query, ticker?, fiscal_year?)   passages with source ids [S1]...
+  get_financial_fact(ticker, metric, fiscal_year) exact figure + XBRL concept + filing id
+  calculate(expression)                          safe arithmetic, no code execution
+  -> JSON answer {answer, value, citations, refused}; citations not returned by a tool are dropped
 ```
+
+## Run it (Windows, PowerShell)
+
+```powershell
+cd C:\ML\ledgerlens
+python -m venv .venv; .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest -q                                   # offline, a few seconds
+
+# .env must contain SEC_USER_AGENT="Your Name you@example.com" (the SEC requires it)
+ledgerlens fetch                            # 3 latest 10-Ks + XBRL facts for the 15 companies
+ledgerlens fetch-fb                         # FinanceBench questions + the PDFs they need
+ollama pull qwen3.5:9b; ollama pull nomic-embed-text
+ledgerlens index --embed                    # chunks + dense vectors
+ledgerlens questions                        # the three test sets
+ledgerlens trial --model qwen3.5:9b         # speed and GPU-memory check on 3 questions
+ledgerlens eval --model qwen3.5:9b          # all systems; resumable, safe to stop and restart
+ledgerlens report runs\qwen3.5_9b\results.jsonl
+```
+
+If the 9B model is too slow or runs out of memory, use `qwen3.5:4b`.
 
 ## Layout
 
 ```
 src/ledgerlens/
-  edgar.py       SEC client: ticker -> CIK, filing lists, documents, company facts; disk cache, rate limit, retries
-  parse.py       10-K/10-Q HTML -> Item sections, SEC tables -> markdown (handles split "$" and "(12" ")" cells)
-  chunk.py       section-aware chunks that never split a table
-  facts.py       XBRL company facts -> DuckDB; annual_value() picks the ~12-month period, latest filing wins
-  search.py      BM25 baseline with company and period filters
-  evals/         FinanceBench loader, numeric answer scoring with unit handling
-  cli.py         ledgerlens fetch | search
-tests/           offline tests with a mini 10-K and a fake EDGAR server
+  edgar.py      SEC client: ticker -> CIK, 10-K lists (incl. older pages), documents, XBRL facts; cache, rate limit
+  parse.py      10-K HTML -> Item sections, tables -> markdown
+  chunk.py      section-aware chunks that never split a table
+  pdfdocs.py    FinanceBench PDFs -> page chunks (citations are page numbers)
+  facts.py      XBRL facts -> DuckDB; fiscal_value() = figure as first reported in that year's 10-K
+  search.py     BM25 + optional dense vectors, reciprocal-rank fusion, company/year filters
+  tools.py      the agent's tools and their JSON schemas
+  agent.py      agent loop, model-alone and plain search-and-answer baselines, answer parsing
+  llm.py        Ollama chat + embedding clients; a scripted model for tests
+  questions.py  the three test sets
+  evals/        scoring (unit-tolerant numbers, refusal detection, LLM judge) and the resumable runner
+tests/          24 offline tests with a mini 10-K, fake SEC server and scripted model
 ```
 
-## Roadmap
+## Data and terms
 
-- [x] Week 0: scaffold, offline tests
-- [ ] Week 1: filings for all FinanceBench companies; every evidence page findable by script
-- [ ] Week 2: hybrid retrieval + reranker; eval harness; closed-book and naive-RAG baselines
-- [ ] Week 3: agent with tools, citations and refusals; own 50-question set
-- [ ] Week 4: ~2,000 verified agent traces on held-out companies
-- [ ] Week 5: QLoRA fine-tune of a 3-4B model, local serving, red-team report
-- [ ] Week 6: FastAPI + web UI, Docker, CI eval subset, demo video
+SEC filings and XBRL data are public; requests identify themselves and stay well under the SEC's 10-per-second limit. FinanceBench is CC BY-NC 4.0, so this project is non-commercial. Raw data stays out of the repo (`data/` is git-ignored).
 
-## Notes
-
-- SEC fair access: always send a real `SEC_USER_AGENT` and keep requests well under 10 per second (the client waits 0.2 s between calls and caches everything).
-- Nothing here is investment advice; the agent is built to refuse requests for it.
+Nothing here is investment advice; the agent is built to refuse requests for it.
