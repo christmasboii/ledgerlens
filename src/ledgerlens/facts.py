@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS facts (
   value DOUBLE, start_date VARCHAR, end_date VARCHAR, fy INTEGER, fp VARCHAR, form VARCHAR,
   filed VARCHAR, accession VARCHAR
 )"""
+COLUMN_TYPES = ["VARCHAR", "BIGINT", "VARCHAR", "VARCHAR", "VARCHAR", "VARCHAR", "DOUBLE", "VARCHAR", "VARCHAR",
+                "INTEGER", "VARCHAR", "VARCHAR", "VARCHAR", "VARCHAR"]   # same order as SCHEMA
 
 
 def flatten(ticker: str, facts_json: dict) -> list[tuple]:
@@ -28,7 +30,9 @@ def load(con: duckdb.DuckDBPyConnection, ticker: str, facts_json: dict) -> int:
     con.execute(SCHEMA)
     con.execute("DELETE FROM facts WHERE ticker = ?", [ticker.upper()])
     rows = flatten(ticker, facts_json)
-    con.executemany("INSERT INTO facts VALUES (" + ",".join("?" * 14) + ")", rows)
+    if rows:  # one bulk insert: row-by-row executemany takes over a minute per company in DuckDB
+        con.execute("INSERT INTO facts SELECT " + ", ".join(f"unnest(?::{t}[])" for t in COLUMN_TYPES),
+                    [list(col) for col in zip(*rows)])
     return len(rows)
 
 
@@ -46,7 +50,7 @@ def annual_value(con: duckdb.DuckDBPyConnection, ticker: str, concept: str, fisc
 
 # Metric -> XBRL concepts to try, in order (companies tag the same line item differently).
 METRICS: dict[str, dict] = {
-    "revenue": {"label": "total revenue", "unit": "USD", "concepts": [
+    "revenue": {"label": "total revenue", "unit": "USD", "largest": True, "concepts": [
         "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
         "RevenuesNetOfInterestExpense", "RevenueFromContractWithCustomerIncludingAssessedTax"]},
     "net_income": {"label": "net income attributable to the company", "unit": "USD", "concepts": ["NetIncomeLoss"]},
@@ -75,6 +79,7 @@ def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fisca
     Duration metrics need a ~12-month period; balance-sheet metrics are instants. Returns
     {"value", "concept", "end_date", "accession", "filed", "unit"} or None."""
     spec = METRICS[metric]
+    found = []
     for concept in spec["concepts"]:
         row = con.execute(
             """SELECT value, concept, end_date, accession, filed, unit FROM facts
@@ -84,5 +89,9 @@ def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fisca
                ORDER BY end_date DESC, filed ASC LIMIT 1""",
             [ticker.upper(), concept, spec["unit"], fiscal_year]).fetchone()
         if row:
-            return dict(zip(["value", "concept", "end_date", "accession", "filed", "unit"], row))
-    return None
+            found.append(dict(zip(["value", "concept", "end_date", "accession", "filed", "unit"], row)))
+            if not spec.get("largest"):
+                break
+    # Revenue: some filers also tag a part of it (General Mills' joint ventures as "Revenues", American Express'
+    # fee income as contract revenue), so the company total is the largest of the candidates.
+    return max(found, key=lambda f: f["value"]) if found else None

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import duckdb
@@ -71,15 +72,18 @@ def cmd_index(a):
                 f.write(line)
                 n += 1
         info = load_doc_info(fb / "financebench_document_information.jsonl") if fb.exists() else {}
-        for pdf in sorted((fb / "pdfs").glob("*.pdf")) if fb.exists() else []:
-            d = info.get(pdf.stem, {})
-            t = companies.FB_TO_TICKER.get(d.get("company"))
-            if not t:
-                continue
-            for c in pdf_chunks(pdf, pdf.stem, t, int(d["doc_period"])):
-                f.write(json.dumps(c.to_dict()) + "\n")
-                n += 1
-            print(f"indexed {pdf.name}")
+        with ProcessPoolExecutor(max_workers=4) as pool:   # PDF text extraction is slow and CPU-bound
+            jobs = []
+            for pdf in sorted((fb / "pdfs").glob("*.pdf")) if fb.exists() else []:
+                d = info.get(pdf.stem, {})
+                t = companies.FB_TO_TICKER.get(d.get("company"))
+                if t:
+                    jobs.append((pdf, pool.submit(pdf_chunks, pdf, pdf.stem, t, int(d["doc_period"]))))
+            for pdf, job in jobs:   # results in file order, so the index is the same on every run
+                for c in job.result():
+                    f.write(json.dumps(c.to_dict()) + "\n")
+                    n += 1
+                print(f"indexed {pdf.name}")
     print(f"{n} chunks -> {out}")
     if a.embed:
         from .llm import OllamaEmbedder

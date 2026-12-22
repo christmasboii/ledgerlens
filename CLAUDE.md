@@ -9,3 +9,8 @@
 
 - FinanceBench evidence pages are 0-based and match pypdf page indexes.
 - Many FinanceBench "metrics-generated" answers are computed ratios, so they don't appear in the text; measure retrieval by evidence page, not by searching for the gold number.
+- DuckDB `executemany` is very slow for XBRL facts (about 80 s per company); `facts.load` uses one bulk `unnest` insert (about 1 s).
+- `pyproject.toml` must list numpy and pypdf: tests pass without pypdf, but `index` fails.
+- The SEC's `company_tickers.json` drops companies that deregister (AES, December 2026). Their CIKs go in `DELISTED_CIKS` in `edgar.py`.
+- Verizon and Amazon put each "Item N" heading in a one-row table. If `fetch` reports 1 section for a filing, the headings were missed.
+- Check generated gold answers against known totals. General Mills and American Express tag partial revenue under a standard concept, so `fiscal_value` takes the largest revenue candidate.

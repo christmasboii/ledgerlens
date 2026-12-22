@@ -26,6 +26,8 @@ def table_to_markdown(table) -> str:
             rows.append(cells)
     if not rows:
         return ""
+    if len(rows) == 1 and len(rows[0]) <= 2 and ITEM_RE.match(rows[0][0]):
+        return " ".join(rows[0])   # Verizon and Amazon put each "Item N" heading in its own one-row table
     width = max(len(r) for r in rows)
     rows = [r + [""] * (width - len(r)) for r in rows]
     lines = ["| " + " | ".join(rows[0]) + " |", "|" + " --- |" * width]

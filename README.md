@@ -76,7 +76,7 @@ src/ledgerlens/
   llm.py        Ollama chat + embedding clients; a scripted model for tests
   questions.py  the three test sets
   evals/        scoring (unit-tolerant numbers, refusal detection, LLM judge) and the resumable runner
-tests/          24 offline tests with a mini 10-K, fake SEC server and scripted model
+tests/          27 offline tests with a mini 10-K, fake SEC server and scripted model
 ```
 
 ## Data and terms

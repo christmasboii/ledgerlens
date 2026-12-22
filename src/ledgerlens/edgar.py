@@ -18,6 +18,9 @@ SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc_nodash}/{doc}"
 
+# company_tickers.json only lists current filers; these left it but their filings are still on EDGAR.
+DELISTED_CIKS = {"AES": 874761}   # deregistered December 2026
+
 
 @dataclass(frozen=True)
 class Filing:
@@ -80,6 +83,8 @@ class EdgarClient:
         for row in table.values():
             if row["ticker"].upper() == ticker.upper():
                 return int(row["cik_str"])
+        if ticker.upper() in DELISTED_CIKS:
+            return DELISTED_CIKS[ticker.upper()]
         raise KeyError(f"Unknown ticker {ticker}")
 
     def filings(self, ticker: str, forms: tuple[str, ...] = ("10-K",), limit: int = 3) -> list[Filing]:
