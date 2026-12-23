@@ -17,8 +17,8 @@ while ($true) {
     "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') PID $PID" | Out-File runs\wait_and_eval.heartbeat -Encoding utf8
     if (Test-Path "$Queue\2-recommender.done") {
         $apps = nvidia-smi --query-compute-apps=process_name --format=csv,noheader
-        # Desktop apps are always listed; GPU jobs here are Python or a loaded Ollama model.
-        if ($LASTEXITCODE -eq 0 -and -not ($apps | Where-Object { $_ -match 'python|llama' })) { break }
+        # Desktop apps are always listed; GPU jobs here are Python or a loaded Ollama model (not its tray app).
+        if ($LASTEXITCODE -eq 0 -and -not ($apps | Where-Object { $_ -match 'python|llama-server|ollama_llama' })) { break }
     }
     Start-Sleep 60
 }

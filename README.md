@@ -18,7 +18,7 @@ Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% again
 | Agent, text search only | 70% (76/108) | 55% (26/47) | 100% (20/20) | 12% | 87% of correct | 15.3 |
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 60% (30/50) | 100% (20/20) | 1% | 85% of correct | 5.9 |
 
-**Pending:** 5 "Agent, text search only" answers (2 SEC-figure, 3 FinanceBench) crashed in the first run and are being rerun, so that row covers 175 of 180 questions.
+**Pending:** 5 "Agent, text search only" answers (2 SEC-figure, 3 FinanceBench) crashed in the first run and will be rerun once the GPU is free, so that row covers 175 of 180 questions.
 
 The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed. The original marking was:
 
