@@ -154,3 +154,29 @@ def test_dev_scope_adds_practice_companies(monkeypatch):
     assert "Pfizer" not in agent.rules()
     monkeypatch.setenv("LEDGERLENS_SCOPE", "dev")
     assert "Pfizer (PFE)" in agent.rules() and "PFE" in companies.scope()
+
+
+def test_v1_and_v2_agents_differ_only_where_intended(con, index):
+    from ledgerlens.agent import agent_rules
+    v1 = Toolbox(index, con, version="v1")
+    v2 = Toolbox(index, con, version="v2")
+    enum = lambda tb: next(s for s in tb.specs() if s["function"]["name"] == "get_financial_fact")["function"]["parameters"]["properties"]["metric"]["enum"]
+    assert "current_liabilities" not in enum(v1) and "current_liabilities" in enum(v2) and len(enum(v1)) == 12
+    assert "unknown metric" in v1.call("get_financial_fact", {"ticker": "AMD", "metric": "inventory", "fiscal_year": 2025})
+    assert "quick ratio" in agent_rules("v2") and "quick ratio" not in agent_rules("v1")
+    llm = ScriptedLLM(['{"answer": "x", "value": 1, "citations": [], "refused": false}'] * 2)
+    run_agent(llm, v1, "q")
+    assert "quick ratio" not in llm.requests[0]["messages"][0]["content"]
+
+
+def test_trace_records_tool_calls_and_evidence(con, index):
+    from ledgerlens.evals.run import evidence_retrieved
+    llm = ScriptedLLM([Reply("", tool_calls=[{"name": "search_filings", "arguments": {"query": "net sales"}}]),
+                       '{"answer": "x", "value": 1, "citations": [], "refused": false}'])
+    a = run_agent(llm, Toolbox(index, con), "q")
+    assert a.trace[0]["tool"] == "search_filings" and a.trace[0]["chunk_ids"]
+    doc = index.chunks[0]["doc_id"]
+    q = {"evidence_pages": [3], "doc_name": doc}
+    assert evidence_retrieved(q, a) is False
+    a.trace[0]["chunk_ids"] += f" {doc}-p3-0"
+    assert evidence_retrieved(q, a) is True

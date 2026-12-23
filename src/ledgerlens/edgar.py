@@ -19,7 +19,9 @@ FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc_nodash}/{doc}"
 
 # company_tickers.json only lists current filers; these left it but their filings are still on EDGAR.
-DELISTED_CIKS = {"AES": 874761}   # deregistered December 2026
+DELISTED_CIKS = {"AES": 874761,    # deregistered December 2026
+                 "ATVI": 718877,   # Activision Blizzard, acquired by Microsoft in 2023
+                 "SQ": 1512673}    # Block, Inc. (now trades as XYZ)
 
 
 @dataclass(frozen=True)

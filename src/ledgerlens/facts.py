@@ -69,6 +69,34 @@ METRICS: dict[str, dict] = {
     "long_term_debt": {"label": "long-term debt, non-current portion, at fiscal year end", "unit": "USD", "concepts": [
         "LongTermDebtNoncurrent"]},
     "eps_diluted": {"label": "diluted earnings per share", "unit": "USD/shares", "concepts": ["EarningsPerShareDiluted"]},
+    # --- v2: statement line items needed for standard ratios (added after the first evaluation) ---
+    "cost_of_revenue": {"label": "cost of revenue / cost of goods sold", "unit": "USD", "concepts": [
+        "CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold", "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"]},
+    "current_assets": {"label": "total current assets at fiscal year end", "unit": "USD", "concepts": ["AssetsCurrent"]},
+    "current_liabilities": {"label": "total current liabilities at fiscal year end", "unit": "USD", "concepts": ["LiabilitiesCurrent"]},
+    "inventory": {"label": "inventories, net, at fiscal year end", "unit": "USD", "concepts": ["InventoryNet", "InventoryFinishedGoodsNetOfReserves"]},
+    "accounts_receivable": {"label": "accounts receivable, net, current, at fiscal year end", "unit": "USD", "concepts": [
+        "AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"]},
+    "accounts_payable": {"label": "accounts payable, current, at fiscal year end", "unit": "USD", "concepts": [
+        "AccountsPayableCurrent", "AccountsPayableTradeCurrent", "AccountsPayableAndAccruedLiabilitiesCurrent"]},
+    "short_term_investments": {"label": "short-term investments / marketable securities, current", "unit": "USD", "concepts": [
+        "ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"]},
+    "prepaid_expenses": {"label": "prepaid expenses (and other current assets) at fiscal year end", "unit": "USD", "concepts": [
+        "PrepaidExpenseCurrent", "PrepaidExpenseAndOtherAssetsCurrent"]},
+    "ppe_net": {"label": "property, plant and equipment, net, at fiscal year end", "unit": "USD", "concepts": [
+        "PropertyPlantAndEquipmentNet", "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"]},
+    "total_equity": {"label": "total stockholders' equity at fiscal year end", "unit": "USD", "concepts": [
+        "StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]},
+    "debt_current": {"label": "current portion of long-term debt / short-term debt", "unit": "USD", "concepts": [
+        "LongTermDebtCurrent", "DebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"]},
+    "pretax_income": {"label": "income before income taxes", "unit": "USD", "concepts": [
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"]},
+    "income_tax_expense": {"label": "income tax expense (benefit)", "unit": "USD", "concepts": ["IncomeTaxExpenseBenefit"]},
+    "depreciation_amortization": {"label": "depreciation and amortization (cash flow statement)", "unit": "USD", "concepts": [
+        "DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization"]},
+    "interest_expense": {"label": "interest expense", "unit": "USD", "concepts": ["InterestExpense", "InterestExpenseNonoperating"]},
+    "dividends_paid": {"label": "cash dividends paid", "unit": "USD", "concepts": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"]},
 }
 
 
@@ -111,3 +139,8 @@ def comparative_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, 
         if row[0] is not None:
             return row[0]
     return None
+
+
+# The first evaluation's agent (v1) could look up only these.
+METRICS_V1 = ["revenue", "net_income", "operating_income", "gross_profit", "rnd", "operating_cash_flow", "capex",
+              "total_assets", "total_liabilities", "cash", "long_term_debt", "eps_diluted"]

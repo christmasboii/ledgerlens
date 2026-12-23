@@ -40,6 +40,19 @@ def answer(system: str, llm, index, con, question: str) -> Answer:
     raise ValueError(system)
 
 
+def a_version(system: str) -> str | None:
+    import os
+    return os.environ.get("LEDGERLENS_AGENT", "v2") if system.startswith("agent") else None
+
+
+def evidence_retrieved(q: dict, a: Answer) -> bool | None:
+    """FinanceBench only: did any search call return one of the gold evidence pages?"""
+    if not q.get("evidence_pages") or not a.trace:
+        return None
+    marks = [f"{q['doc_name']}-p{p}-" for p in q["evidence_pages"]]
+    return any(any(m in t.get("chunk_ids", "") for m in marks) for t in a.trace)
+
+
 def citation_ok(q: dict, a: Answer) -> bool:
     for s in a.sources.values():
         if q["set"] == "financebench":
@@ -101,7 +114,8 @@ def run(system: str, questions: list[dict], llm, index, con, out_path: str | Pat
                    "citation_ok": citation_ok(q, a), "seconds": round(time.perf_counter() - t0, 2),
                    "steps": a.steps, "tokens": a.prompt_tokens + a.completion_tokens,
                    "answer": a.answer[:500], "value": a.value, "gold": q.get("gold_value", q.get("gold_text")),
-                   "error": err}
+                   "error": err, "agent_version": a_version(system), "trace": a.trace,
+                   "evidence_retrieved": evidence_retrieved(q, a)}
             f.write(json.dumps(row) + "\n")
             f.flush()
             rows.append(row)

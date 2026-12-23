@@ -34,6 +34,10 @@ def _tickers(a) -> list[str]:
 def cmd_fetch(a):
     client = EdgarClient(cache_dir=a.data / "cache")
     con = duckdb.connect(str(a.data / "facts.duckdb"))
+    if a.facts_only:   # e.g. the practice-only companies: XBRL figures, no 10-K text, edgar_* files untouched
+        for t in _tickers(a):
+            print(f"{t}: {facts_mod.load(con, t, client.company_facts(t))} XBRL facts")
+        return
     years: dict[str, list[int]] = {}
     with open(a.data / "edgar_chunks.jsonl", "w", encoding="utf-8") as f:
         for t in _tickers(a):
@@ -93,6 +97,14 @@ def cmd_index(a):
         t0 = time.time()
         HybridIndex.from_jsonl(out, embed=OllamaEmbedder(), vectors_path=a.data / "vectors.npy")
         print(f"embedded in {time.time() - t0:.0f}s -> {a.data / 'vectors.npy'}")
+
+
+def cmd_embed(a):
+    """Dense vectors for an existing chunks.jsonl (needs Ollama with the embedding model)."""
+    from .llm import OllamaEmbedder
+    t0 = time.time()
+    HybridIndex.from_jsonl(a.data / "chunks.jsonl", embed=OllamaEmbedder(), vectors_path=a.data / "vectors.npy")
+    print(f"embedded in {time.time() - t0:.0f}s -> {a.data / 'vectors.npy'}")
 
 
 def cmd_questions(a):
@@ -190,6 +202,7 @@ def main(argv=None):
     f = sub.add_parser("fetch", help="download 10-Ks + XBRL facts from SEC EDGAR, parse and chunk")
     f.add_argument("tickers", nargs="*", help="default: all 15 companies")
     f.add_argument("--limit", type=int, default=3, help="10-Ks per company (newest first)")
+    f.add_argument("--facts-only", action="store_true", help="only load XBRL facts for the given tickers")
     f.set_defaults(fn=cmd_fetch)
     fb = sub.add_parser("fetch-fb", help="download FinanceBench questions and the PDFs they need")
     fb.add_argument("-n", type=int, default=50)
@@ -198,6 +211,8 @@ def main(argv=None):
     ix = sub.add_parser("index", help="merge EDGAR and FinanceBench chunks; --embed adds dense vectors")
     ix.add_argument("--embed", action="store_true")
     ix.set_defaults(fn=cmd_index)
+    em = sub.add_parser("embed", help="add dense vectors to an existing index")
+    em.set_defaults(fn=cmd_embed)
     qq = sub.add_parser("questions", help="build the three test sets")
     qq.add_argument("--direct", type=int, default=70)
     qq.add_argument("--derived", type=int, default=40)

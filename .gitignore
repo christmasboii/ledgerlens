@@ -5,3 +5,5 @@ __pycache__/
 data/
 runs/
 *.duckdb
+data_dev/
+kaggle/build/

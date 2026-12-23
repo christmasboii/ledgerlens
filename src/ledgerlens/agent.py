@@ -43,6 +43,7 @@ class Answer:
     completion_tokens: int = 0
     sources: dict = field(default_factory=dict)
     raw: str = ""
+    trace: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -77,8 +78,41 @@ def parse_answer(text: str) -> Answer:
     return Answer(answer=text, refused=bool(_REFUSAL_RE.search(text)) and len(text) < 400, raw=text)
 
 
-def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int = 8) -> Answer:
-    msgs = [{"role": "system", "content": rules()}, {"role": "user", "content": question}]
+# v2 additions, chosen on the practice set. Definitions follow the CFA Institute curriculum's standard forms.
+V2_GUIDE = """
+How to work:
+- First decide exactly what the question asks for (a figure, a ratio, a change, a yes/no judgement) and which
+  fiscal year(s) and statement it needs. Finish that: if it asks for a ratio or margin, compute it with calculate
+  and put the result in value; never stop at an input.
+- Prefer get_financial_fact for statement line items. Use search_filings for explanations, segments and items
+  the fact tool lacks, and read the passage carefully before using a number.
+- "Average" balance = (start of year + end of year) / 2; the start of year is the previous fiscal year's end.
+- Standard definitions (use them unless the question defines the metric):
+  gross margin = gross profit / revenue; operating margin = operating income / revenue;
+  EBITDA = operating income + depreciation and amortization; EBITDA margin = EBITDA / revenue;
+  effective tax rate = income tax expense / income before income taxes;
+  return on assets = net income / average total assets; working capital = current assets - current liabilities;
+  current ratio = current assets / current liabilities;
+  quick ratio = (cash + short-term investments + accounts receivable) / current liabilities;
+  operating cash flow ratio = cash from operations / current liabilities;
+  fixed asset turnover = revenue / average net PP&E; inventory turnover = cost of goods sold / average inventory;
+  days inventory outstanding = 365 / inventory turnover; days sales outstanding = 365 * average receivables / revenue;
+  days payable outstanding = 365 * average accounts payable / purchases, where purchases = cost of goods sold +
+  ending inventory - beginning inventory; cash conversion cycle = DIO + DSO - DPO;
+  payout ratio = dividends / net income; retention ratio = 1 - payout ratio.
+- If a metric is not normally used for this kind of company (for example gross margin for a bank), say so in the
+  answer instead of forcing a number; that is an answer, not a refusal.
+"""
+
+
+def agent_rules(version: str) -> str:
+    return rules() if version == "v1" else rules().replace(ANSWER_FORMAT, V2_GUIDE.strip() + "\n" + ANSWER_FORMAT)
+
+
+def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int | None = None) -> Answer:
+    version = getattr(toolbox, "version", "v2")
+    max_steps = max_steps or (8 if version == "v1" else 12)
+    msgs = [{"role": "system", "content": agent_rules(version)}, {"role": "user", "content": question}]
     t0, ptok, ctok = time.perf_counter(), 0, 0
     for step in range(1, max_steps + 1):
         last = step == max_steps
@@ -100,6 +134,7 @@ def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int = 8) -> Answe
     ans.prompt_tokens, ans.completion_tokens = ptok, ctok
     ans.citations = [c for c in ans.citations if c in toolbox.sources]
     ans.sources = {c: toolbox.sources[c] for c in ans.citations}
+    ans.trace = list(getattr(toolbox, "trace", []))
     return ans
 
 

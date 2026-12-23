@@ -9,7 +9,10 @@ import re
 import duckdb
 
 from . import companies
-from .facts import METRICS, fiscal_value
+import copy
+import os
+
+from .facts import METRICS, METRICS_V1, fiscal_value
 from .search import HybridIndex
 
 _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
@@ -69,14 +72,28 @@ TOOL_SPECS = {
 
 class Toolbox:
     def __init__(self, index: HybridIndex | None, facts_con: duckdb.DuckDBPyConnection | None,
-                 use_facts: bool = True, k: int = 4, max_chars: int = 1200):
+                 use_facts: bool = True, k: int = 4, max_chars: int = 1200, version: str | None = None):
+        self.version = version or os.environ.get("LEDGERLENS_AGENT", "v2")
+        self.trace: list[dict] = []
         self.index, self.con, self.k, self.max_chars = index, facts_con, k, max_chars
         self.use_facts = use_facts and facts_con is not None
         self.sources: dict[str, dict] = {}   # "S1" -> source record, for citation checks
 
+    def metrics(self) -> list[str]:
+        return METRICS_V1 if self.version == "v1" else list(METRICS)
+
     def specs(self) -> list[dict]:
         names = ["search_filings", "calculate"] + (["get_financial_fact"] if self.use_facts else [])
-        return [TOOL_SPECS[n] for n in names]
+        out = [copy.deepcopy(TOOL_SPECS[n]) for n in names]
+        for s in out:
+            if s["function"]["name"] == "get_financial_fact":
+                fn = s["function"]
+                fn["description"] = ("Exact figure the company reported to the SEC (XBRL) for one fiscal year. Metrics: "
+                                     + ", ".join(self.metrics()) + ". Values are in USD (EPS in USD per share). "
+                                     "Balance-sheet metrics are fiscal-year-end values; ask for fiscal_year - 1 to get "
+                                     "the start of the year.")
+                fn["parameters"]["properties"]["metric"]["enum"] = self.metrics()
+        return out
 
     def _add_source(self, rec: dict) -> str:
         sid = f"S{len(self.sources) + 1}"
@@ -84,6 +101,14 @@ class Toolbox:
         return sid
 
     def call(self, name: str, args: dict) -> str:
+        n_before = len(self.sources)
+        out = self._call(name, args)
+        new = [self.sources[f"S{i}"] for i in range(n_before + 1, len(self.sources) + 1)]
+        self.trace.append({"tool": name, "args": args, "result": out[:300],
+                           "chunk_ids": " ".join(s.get("chunk_id") or "" for s in new)})
+        return out
+
+    def _call(self, name: str, args: dict) -> str:
         try:
             if name == "search_filings":
                 return self.search_filings(**args)
@@ -113,8 +138,8 @@ class Toolbox:
         t = ticker.upper()
         if t not in companies.scope():
             return f"error: {ticker} is not in the index"
-        if metric not in METRICS:
-            return f"error: unknown metric {metric}; choose from {', '.join(METRICS)}"
+        if metric not in self.metrics():
+            return f"error: unknown metric {metric}; choose from {', '.join(self.metrics())}"
         f = fiscal_value(self.con, t, metric, int(fiscal_year))
         if not f:
             return f"no reported {metric} for {t} FY{fiscal_year}"
