@@ -23,6 +23,20 @@ def parse_number(text: str) -> float | None:
     return val * _SCALE.get(unit, 1.0)
 
 
+def answer_number(text: str) -> float | None:
+    """First number in an answer that is not just a year ("... for fiscal year 2023" is not an answer of 2023)."""
+    for m in _NUM.finditer(str(text or "").replace("\u2212", "-")):
+        if not (re.fullmatch(r"(19|20)\d\d", m.group(2)) and not m.group(3) and "$" not in m.group(0)):
+            return parse_number(m.group(0))
+    return None
+
+
+def stated_as_percent(value: float, text: str) -> bool:
+    """True if `text` gives `value` with a percent sign, e.g. 54.03 in "the ratio is 54.03%"."""
+    return any((m.group(3) or "").lower() in ("%", "percent") and abs(abs(parse_number(m.group(0))) - abs(value)) < 1e-9
+               for m in _NUM.finditer(str(text or "").replace("\u2212", "-")))
+
+
 def numbers_match(pred: str, gold: str, rel_tol: float = 0.01) -> bool:
     p, g = parse_number(pred), parse_number(gold)
     if p is None or g is None:

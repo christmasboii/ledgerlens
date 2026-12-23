@@ -16,3 +16,5 @@
 - Check generated gold answers against known totals. General Mills and American Express tag partial revenue under a standard concept, so `fiscal_value` takes the largest revenue candidate.
 - Growth gold answers compare both years from the same 10-K (`comparative_value`), because companies restate the prior year (3M 2023 after the Solventum spin-off).
 - After an eval, check the `error` field in results.jsonl: a crashed question counts as wrong. The calculator used to crash on `round(x, 1)`. To rerun a row, remove it and run `eval` again.
+- Read the marked answers of every system before trusting the scores. The first marker missed plain declines, and gave credit when a year such as 2023 was within 1% of the gold number. Change marking only for all systems at once, use `rescore`, and keep the original table.
+- A detached script can die silently. `scripts/wait_and_eval.ps1` writes a heartbeat to `runs/wait_and_eval.heartbeat`; check that it is recent.

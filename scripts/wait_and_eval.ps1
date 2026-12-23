@@ -7,8 +7,14 @@ $ollama = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
 New-Item -ItemType Directory -Force runs | Out-Null
 function Write-Log($m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Out-File runs\wait_and_eval.log -Append -Encoding utf8 }
 
+$mutex = New-Object System.Threading.Mutex($false, 'Local\LedgerLensWaitAndEval')
+try { $mine = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) { Write-Log "another copy is running, PID $PID exits"; exit 0 }
+if (Test-Path "$Queue\3-ledgerlens-eval.done") { Write-Log 'already done'; exit 0 }
+
 Write-Log "waiting (PID $PID) for $Queue\2-recommender.done"
 while ($true) {
+    "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') PID $PID" | Out-File runs\wait_and_eval.heartbeat -Encoding utf8
     if (Test-Path "$Queue\2-recommender.done") {
         $apps = nvidia-smi --query-compute-apps=process_name --format=csv,noheader
         # Desktop apps are always listed; GPU jobs here are Python or a loaded Ollama model.
@@ -31,3 +37,8 @@ finally {
     "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Model $status" | Out-File "$Queue\3-ledgerlens-eval.done" -Encoding utf8
     Write-Log "done: $status"
 }
+# CPU only, so the GPU is already handed over: re-mark everything with the same rules.
+$dir = "runs\$($Model -replace ':', '_')"
+.venv\Scripts\python.exe -m ledgerlens.cli rescore "$dir\results.jsonl" | Out-File "$dir\rescore.txt" -Encoding utf8
+.venv\Scripts\python.exe -m ledgerlens.cli report "$dir\results_remarked.jsonl" | Out-File "$dir\report_remarked.md" -Encoding utf8
+Write-Log 'results re-marked'

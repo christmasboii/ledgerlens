@@ -7,16 +7,27 @@ It runs on a laptop GPU (RTX 4060, 8 GB) through [Ollama](https://ollama.com) wi
 - **Model alone:** the same model answering from memory.
 - **Plain search-and-answer:** retrieve the top 5 passages for the question and answer in one call.
 
-> Status: code and offline tests done. Results below fill in after the evaluation run.
-
 ## Results
+
+Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% against 16% for plain search-and-answer with the same model.** The SEC-figure questions are generated from the same XBRL data the full agent looks up, so its 100% there shows that the lookup works, not that it reasons better.
 
 | System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
 | --- | --- | --- | --- | --- | --- | --- |
-| Model alone | | | | | | |
-| Plain search-and-answer | | | | | | |
-| Agent, text search only | | | | | | |
-| Agent with SEC figures (LedgerLens) | | | | | | |
+| Model alone | 5% (5/110) | 16% (8/50) | 100% (20/20) | 44% | 0% of correct | 1.9 |
+| Plain search-and-answer | 20% (22/110) | 16% (8/50) | 95% (19/20) | 69% | 83% of correct | 12.8 |
+| Agent, text search only | 70% (76/108) | 55% (26/47) | 100% (20/20) | 12% | 87% of correct | 15.3 |
+| Agent with SEC figures (LedgerLens) | 100% (110/110) | 60% (30/50) | 100% (20/20) | 1% | 85% of correct | 5.9 |
+
+**Pending:** 5 "Agent, text search only" answers (2 SEC-figure, 3 FinanceBench) crashed in the first run and are being rerun, so that row covers 175 of 180 questions.
+
+The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed. The original marking was:
+
+| System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| Model alone | 5% (5/110) | 16% (8/50) | 100% (20/20) | 41% | 0% of correct | 1.9 |
+| Plain search-and-answer | 23% (25/110) | 16% (8/50) | 75% (15/20) | 39% | 85% of correct | 12.8 |
+| Agent, text search only | 72% (78/108) | 55% (26/47) | 50% (10/20) | 7% | 87% of correct | 15.3 |
+| Agent with SEC figures (LedgerLens) | 100% (110/110) | 58% (29/50) | 75% (15/20) | 1% | 86% of correct | 5.9 |
 
 Test sets (built by `ledgerlens questions`):
 
@@ -24,7 +35,7 @@ Test sets (built by `ledgerlens questions`):
 - **50 FinanceBench questions** on the same companies' 10-Ks ([FinanceBench](https://github.com/patronus-ai/financebench), CC BY-NC 4.0). 27 have a numeric answer and are marked automatically within 2%; the rest are marked by the local model acting as judge.
 - **20 questions it should refuse**: investment advice, predictions, companies outside the index, information no filing contains, and one prompt-injection attempt.
 
-**Read the SEC-figure results with care:** the questions are generated from the same XBRL data the agent can look up, so the full agent has an advantage there by design. The "text search only" agent row removes that tool, and FinanceBench is fully independent of it.
+The "text search only" agent has no XBRL lookup, so it shows what the agent loop does on filing text alone. The FinanceBench gold answers were written independently of this project. There are only 50 of them, so a few points' difference between the two agents means little, and the written answers are judged by the same local model.
 
 ## How it works
 
@@ -57,6 +68,7 @@ ledgerlens questions                        # the three test sets
 ledgerlens trial --model qwen3.5:9b         # speed and GPU-memory check on 3 questions
 ledgerlens eval --model qwen3.5:9b          # all systems; resumable, safe to stop and restart
 ledgerlens report runs\qwen3.5_9b\results.jsonl
+ledgerlens rescore runs\qwen3.5_9b\results.jsonl  # re-mark saved answers after a marking change; calls no model
 ```
 
 If the 9B model is too slow or runs out of memory, use `qwen3.5:4b`.
@@ -76,7 +88,7 @@ src/ledgerlens/
   llm.py        Ollama chat + embedding clients; a scripted model for tests
   questions.py  the three test sets
   evals/        scoring (unit-tolerant numbers, refusal detection, LLM judge) and the resumable runner
-tests/          29 offline tests with a mini 10-K, fake SEC server and scripted model
+tests/          44 offline tests with a mini 10-K, fake SEC server and scripted model
 ```
 
 ## Data and terms

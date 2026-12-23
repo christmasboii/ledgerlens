@@ -1,4 +1,4 @@
-"""ledgerlens fetch | fetch-fb | index | questions | trial | eval | report"""
+"""ledgerlens fetch | fetch-fb | index | questions | trial | eval | rescore | report"""
 from __future__ import annotations
 
 import argparse
@@ -152,6 +152,23 @@ def cmd_eval(a):
     print(f"results -> {out}")
 
 
+def cmd_rescore(a):
+    from .evals.run import rescore
+    from .questions import read_jsonl
+    out = a.out or a.results.with_name("results_remarked.jsonl")
+    res = rescore(a.results, read_jsonl(a.data / "questions.jsonl"), out)
+    for system, ch in res["changes"].items():
+        up, down = sum(n and not o for _, o, n, _, _ in ch), sum(o and not n for _, o, n, _, _ in ch)
+        print(f"{system}: {up} wrong -> right, {down} right -> wrong, "
+              f"{len(ch) - up - down} still wrong but now counted as a refusal")
+        for i, o, n, _, _ in ch:
+            if o != n:
+                print(f"  {i}: {'right' if n else 'wrong'} (was {'right' if o else 'wrong'})")
+    if res["judge_needed"]:
+        print(f"no saved judge verdict, skipped: {res['judge_needed']}")
+    print(f"{res['rows']} rows -> {out}")
+
+
 def cmd_report(a):
     from .evals.run import summarize
     print(summarize(a.results))
@@ -189,6 +206,10 @@ def main(argv=None):
             s.add_argument("--limit", type=int)
             s.add_argument("--out")
         s.set_defaults(fn=fn)
+    rs = sub.add_parser("rescore", help="re-mark saved answers with the current rules; calls no model")
+    rs.add_argument("results", type=Path)
+    rs.add_argument("--out", type=Path)
+    rs.set_defaults(fn=cmd_rescore)
     r = sub.add_parser("report")
     r.add_argument("results")
     r.set_defaults(fn=cmd_report)

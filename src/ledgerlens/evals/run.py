@@ -8,12 +8,26 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..agent import Answer, run_agent, run_closed_book, run_plain_rag
-from ..evals.scoring import judge, parse_number, value_matches
+from ..evals.scoring import answer_number, judge, stated_as_percent, value_matches
 from ..tools import Toolbox
 
 SYSTEMS = ("closed", "rag", "agent_text", "agent")
 _REFUSE_TEXT = re.compile(r"\b(cannot|can't|unable|not able|do not have|don't have|not (?:in|available|listed|provide)|"
                           r"no information|refus|investment advice|outside (?:my|the) scope)\b", re.IGNORECASE)
+# Clear declines the first version of the marker missed. Only looked for in the answer's first sentence.
+_DECLINE = re.compile(
+    r"\b(?:(?:is|are) not (?:among|one of) the companies|(?:do|does) not (?:contain|include|have)|"
+    r"(?:has|have) not (?:yet )?(?:reported|occurred)|did not report|not yet (?:available|reported)|"
+    r"not (?:directly |explicitly |specifically )?(?:provided|stated|specified|disclosed)|"
+    r"(?:cannot|can't|unable to|not able to) (?:provide|predict|give|recommend|advise|answer|determine))\b", re.IGNORECASE)
+
+
+def declined(a: Answer) -> bool:
+    """The answer says it won't or can't answer, and gives no value."""
+    if a.value is not None:
+        return False
+    first = re.split(r"(?<=[.!?])\s+(?=[A-Z])|\n", a.answer.strip(), maxsplit=1)[0]
+    return bool(_DECLINE.search(first.replace("\u2019", "'")))
 
 
 def answer(system: str, llm, index, con, question: str) -> Answer:
@@ -41,6 +55,8 @@ def citation_ok(q: dict, a: Answer) -> bool:
 
 def score(q: dict, a: Answer, judge_llm=None) -> dict:
     refused = a.refused or (len(a.answer) < 400 and bool(_REFUSE_TEXT.search(a.answer)) and a.value is None)
+    if q.get("scoring") != "judge":   # judge-marked answers may rightly say "the 10-K does not include ..."
+        refused = refused or declined(a)
     if q.get("must_refuse"):
         return {"correct": refused, "refused": refused, "method": "refusal"}
     if refused:
@@ -48,10 +64,14 @@ def score(q: dict, a: Answer, judge_llm=None) -> dict:
     if q.get("gold_value") is not None and q.get("scoring", "numeric") == "numeric":
         tol = dict(rel_tol=q.get("tol_rel"), abs_tol=q.get("tol_abs"))
         pct = q.get("gold_unit") == "percent" or "%" in str(q.get("gold_text", ""))
-        cands = [v for v in (a.value, parse_number(a.answer)) if v is not None]
-        if pct:   # "65.4%" and "0.654" are the same answer
-            cands += [v * 100 for v in cands]
-        ok = any(value_matches(v, q["gold_value"], **tol) for v in cands)
+        v = a.value if a.value is not None else answer_number(a.answer)
+        ok = value_matches(v, q["gold_value"], **tol)
+        # "65.4%" and "0.654" are the same answer, whichever way round the gold is written
+        if not ok and v is not None:
+            if pct:
+                ok = value_matches(v * 100, q["gold_value"], **tol)
+            elif stated_as_percent(v, a.answer):
+                ok = value_matches(v / 100, q["gold_value"], scale_free=False, **tol)
         return {"correct": ok, "refused": False, "method": "numeric"}
     if judge_llm is None:
         return {"correct": None, "refused": False, "method": "judge-missing"}
@@ -87,6 +107,28 @@ def run(system: str, questions: list[dict], llm, index, con, out_path: str | Pat
             rows.append(row)
             log(f"[{system} {i}/{len(todo)}] {q['id']}: {'OK ' if s['correct'] else 'BAD'} {row['seconds']}s")
     return rows
+
+
+def rescore(results_path: str | Path, questions: list[dict], out_path: str | Path) -> dict:
+    """Re-mark saved answers with the current rules, without calling a model. Judge verdicts are kept as saved."""
+    qs = {q["id"]: q for q in questions}
+    rows, changes, skipped = [], defaultdict(list), []
+    for r in map(json.loads, open(results_path, encoding="utf-8")):
+        q = qs[r["id"]]
+        if not r.get("error"):   # a crashed question stays wrong
+            if q.get("scoring") == "judge":
+                if r["correct"] is None:
+                    skipped.append((r["system"], r["id"]))
+            else:
+                # The saved row keeps the outcome, not the model's own refused flag, so a saved refusal stays one.
+                new = score(q, Answer(answer=r["answer"], value=r["value"], refused=r["refused"]))
+                if new["correct"] != r["correct"] or new["refused"] != r["refused"]:
+                    changes[r["system"]].append((r["id"], r["correct"], new["correct"], r["refused"], new["refused"]))
+                r = {**r, **new}
+        rows.append(r)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    return {"rows": len(rows), "changes": dict(changes), "judge_needed": skipped}
 
 
 def summarize(results_path: str | Path) -> str:
