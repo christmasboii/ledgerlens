@@ -17,19 +17,21 @@ Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% again
 | --- | --- | --- | --- | --- | --- | --- |
 | Model alone | 5% (5/110) | 16% (8/50) | 100% (20/20) | 44% | 0% of correct | 1.9 |
 | Plain search-and-answer | 20% (22/110) | 16% (8/50) | 95% (19/20) | 69% | 83% of correct | 12.8 |
-| Agent, text search only | 70% (77/110) | 54% (27/50) | 100% (20/20) | 12% | 88% of correct | 15.3 |
+| Agent, text search only | 70% (77/110) | 52% (26/50) | 100% (20/20) | 12% | 88% of correct | 15.3 |
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 60% (30/50) | 100% (20/20) | 1% | 85% of correct | 5.9 |
 
 All 720 answers (180 questions x 4 systems) are in. Five "Agent, text search only" questions crashed in the first run, four on a calculator bug and one on an Ollama server error. They were rerun after the bug was fixed.
 
-The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed. The original marking was as follows (without those five reruns, so 175 questions in the text-only row):
+The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed, with one exception below. The original marking was as follows (without those five reruns, so 175 questions in the text-only row):
 
 | System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
 | --- | --- | --- | --- | --- | --- | --- |
 | Model alone | 5% (5/110) | 16% (8/50) | 100% (20/20) | 41% | 0% of correct | 1.9 |
 | Plain search-and-answer | 23% (25/110) | 16% (8/50) | 75% (15/20) | 39% | 85% of correct | 12.8 |
-| Agent, text search only | 72% (78/108) | 55% (26/47) | 50% (10/20) | 7% | 87% of correct | 15.3 |
+| Agent, text search only | 72% (78/108) | 53% (25/47) | 50% (10/20) | 7% | 87% of correct | 15.3 |
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 58% (29/50) | 75% (15/20) | 1% | 86% of correct | 5.9 |
+
+The judge had also marked one blank "Agent, text search only" answer correct; blank answers now always count as wrong, and both tables are corrected for it.
 
 ### After studying the first run's errors
 
@@ -51,7 +53,24 @@ How to read it:
 
 The practice questions are 62 other FinanceBench 10-K questions, none of them in the test set, split in half by a hash of their id. The rule was fixed before the run: v2 had to win the decision half before the other sets were run. One v1 question hit an Ollama server error and was right when rerun. One v2 question crashed twice and counts as wrong.
 
-**Known fault in v2:** it sometimes types a figure into the calculator that it never looked up. That happened in at least 5 of its 15 wrong FinanceBench answers. Agent v3 (opt-in, set `LEDGERLENS_AGENT=v3`) makes the calculator reject any number that did not come from a tool result, the question or an earlier calculation, and shortens old tool results so that long conversations fit the model's context. **v3's accuracy has not been measured yet.** Replaying v2's saved test calculations through the rule (`scripts/replay_v3.py`) would have blocked calculations in 5 wrong answers and no right ones, but that can't show whether the agent would then find the correct figure.
+**Known fault in v2:** it sometimes types a figure into the calculator that it never looked up. That happened in at least 5 of its 15 wrong FinanceBench answers. Agent v3 (opt-in, set `LEDGERLENS_AGENT=v3`) makes the calculator reject any number that did not come from a tool result, the question or an earlier calculation, and shortens old tool results so that long conversations fit the model's context.
+
+**v3 is not clearly better, so v2 stays the default.** Both were run on the same laptop GPU, on questions that had all been used before:
+
+| Question set | Agent v2 | Agent v3 |
+| --- | --- | --- |
+| Practice questions, decision half | 24/31 | 24/31 |
+| Practice questions, held-out half | 23/31 | 21/31 |
+| Test: FinanceBench | 35/50 | 36/50 |
+| Test: SEC-figure questions | 110/110 | 110/110 |
+| Test: correct refusals | 20/20 | 20/20 |
+
+The check rejected 9 of v3's 185 calculations, across 7 questions. It blocks made-up inputs, but not real figures used in the wrong place, such as cost of revenue where revenue belongs.
+
+**Open faults:**
+
+- v3 sometimes returns a blank answer after a long search (3 of 242 questions, all counted as wrong above).
+- Fiscal-year labels can be a year late when the year ends in early January. Johnson & Johnson's fiscal 2021, which ended on 2 January 2022, is labelled 2022. Other companies with such year ends have not been checked.
 
 ### Test sets
 
