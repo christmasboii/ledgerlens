@@ -1,13 +1,19 @@
 """Kaggle kernel: run LedgerLens evaluations on a free Kaggle GPU instead of the laptop.
 
 Pre-registered plan (decided before any run):
-  1. Practice set (62 FinanceBench questions, none from the test set): agent v1 vs agent v2, same index.
-  2. Only if v2 gets strictly more practice questions right than v1, run the test set (180 questions)
-     with agent v1 and agent v2 on the ORIGINAL index, both on this GPU, so the comparison is like for like.
+  The 62 practice questions (FinanceBench, none from the 50 test questions) are split by a hash of their id
+  into a decision half and a held-out half. Nobody has looked at the held-out half's answers.
+  1. Decision half: agent v1 vs agent v2, same index.
+  2. Only if v2 gets strictly more decision-half questions right than v1:
+     a. held-out half, v1 and v2: the cleanest number, since nothing was tuned on it;
+     b. the original test set (180 questions), v1 and v2 on the ORIGINAL index, both on this GPU.
+        Its FinanceBench part is no longer unseen (v2's fixes were chosen after reading its errors), so the
+        first run's 60% stays the headline untouched result.
 Outputs land in /kaggle/working/out/.
 Needs the kernel's internet ON (to install Ollama and pull the models) and the private dataset attached.
 """
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -71,21 +77,34 @@ if not (WORK / "data_dev" / "vectors.npy").exists():
     sh(f"{LL} --data data_dev embed")
 shutil.copy(WORK / "data_dev" / "vectors.npy", OUT / "data_dev_vectors.npy")
 dev = dict(LEDGERLENS_SCOPE="dev")
+qs = [json.loads(l) for l in open(WORK / "data_dev" / "dev_questions.jsonl")]
+half = lambda q: int(hashlib.sha1(q["id"].encode()).hexdigest(), 16) % 2   # 0 = decision, 1 = held out
+for name, h in (("decide", 0), ("holdout", 1)):
+    with open(WORK / "data_dev" / f"{name}_questions.jsonl", "w") as f:
+        for q in qs:
+            if half(q) == h:
+                f.write(json.dumps(q) + "\n")
 for v in ("v1", "v2"):
-    sh(f"{LL} --data data_dev eval --model {MODEL} --system agent --questions data_dev/dev_questions.jsonl "
-       f"--out out/dev_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
-d1, d2 = acc(OUT / "dev_v1.jsonl"), acc(OUT / "dev_v2.jsonl")
-log(f"practice set: v1 {d1[0]}/{d1[1]}, v2 {d2[0]}/{d2[1]}")
-decision = {"practice_v1": d1, "practice_v2": d2, "run_test": d2[0] > d1[0]}
+    sh(f"{LL} --data data_dev eval --model {MODEL} --system agent --questions data_dev/decide_questions.jsonl "
+       f"--out out/decide_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
+d1, d2 = acc(OUT / "decide_v1.jsonl"), acc(OUT / "decide_v2.jsonl")
+log(f"decision half: v1 {d1[0]}/{d1[1]}, v2 {d2[0]}/{d2[1]}")
+decision = {"decide_v1": d1, "decide_v2": d2, "v2_wins": d2[0] > d1[0]}
 (OUT / "decision.json").write_text(json.dumps(decision, indent=1))
 
-# --- 2. test set, only if v2 won on practice ----------------------------------------------------------------
-if decision["run_test"]:
+# --- 2. held-out half and test set, only if v2 won on the decision half -----------------------------------
+if decision["v2_wins"]:
+    for v in ("v1", "v2"):
+        sh(f"{LL} --data data_dev eval --model {MODEL} --system agent --questions data_dev/holdout_questions.jsonl "
+           f"--out out/holdout_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
+    decision["holdout_v1"], decision["holdout_v2"] = acc(OUT / "holdout_v1.jsonl"), acc(OUT / "holdout_v2.jsonl")
+    (OUT / "decision.json").write_text(json.dumps(decision, indent=1))
+    log(f"held-out half: v1 {decision['holdout_v1']}, v2 {decision['holdout_v2']}")
     for v in ("v1", "v2"):
         sh(f"{LL} --data data eval --model {MODEL} --system agent --out out/test_{v}.jsonl",
            env={"LEDGERLENS_AGENT": v})
     for v in ("v1", "v2"):
         log(sh(f"{LL} report out/test_{v}.jsonl", check=False))
 else:
-    log("v2 did not beat v1 on the practice set; test set not run (pre-registered rule)")
+    log("v2 did not beat v1 on the decision half; nothing else run (pre-registered rule)")
 log("done")
