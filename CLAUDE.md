@@ -14,3 +14,4 @@
 - The SEC's `company_tickers.json` drops companies that deregister (AES, December 2026). Their CIKs go in `DELISTED_CIKS` in `edgar.py`.
 - Verizon and Amazon put each "Item N" heading in a one-row table. If `fetch` reports 1 section for a filing, the headings were missed.
 - Check generated gold answers against known totals. General Mills and American Express tag partial revenue under a standard concept, so `fiscal_value` takes the largest revenue candidate.
+- Growth gold answers compare both years from the same 10-K (`comparative_value`), because companies restate the prior year (3M 2023 after the Solventum spin-off).

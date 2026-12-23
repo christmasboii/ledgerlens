@@ -5,6 +5,7 @@ import pytest
 from ledgerlens import facts
 from ledgerlens.edgar import EdgarClient
 from ledgerlens.parse import split_items
+from ledgerlens.questions import xbrl_questions
 
 
 def test_item_headings_inside_one_row_tables():
@@ -32,3 +33,16 @@ def test_revenue_is_the_total_when_a_part_is_tagged_too():
     facts.load(con, "GIS", {"cik": 1, "facts": {"us-gaap": {
         "Revenues": point(2038), "RevenueFromContractWithCustomerExcludingAssessedTax": point(19857)}}})
     assert facts.fiscal_value(con, "GIS", "revenue", 2024)["value"] == 19857
+
+
+def test_growth_gold_uses_prior_year_as_restated_in_the_same_10k():
+    def point(v, year, filed, accn):
+        return {"val": v, "start": f"{year}-01-01", "end": f"{year}-12-31", "fy": year, "fp": "FY",
+                "form": "10-K", "filed": filed, "accn": accn}
+    con = duckdb.connect()
+    facts.load(con, "MMM", {"cik": 1, "facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+        point(32681, 2023, "2024-02-07", "old"),    # as first reported
+        point(24610, 2023, "2025-02-05", "new"),    # restated after a spin-off
+        point(24575, 2024, "2025-02-05", "new")]}}}}})
+    growth = [q for q in xbrl_questions(con, {"MMM": [2024]}) if q["kind"] == "derived:revenue_growth"]
+    assert len(growth) == 1 and growth[0]["gold_value"] == pytest.approx((24575 / 24610 - 1) * 100)

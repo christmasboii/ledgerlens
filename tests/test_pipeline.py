@@ -45,7 +45,7 @@ def test_bm25_finds_the_mdna_chunk():
 
 def test_xbrl_annual_value_ignores_quarters():
     con = duckdb.connect()
-    assert facts.load(con, "ACME", FACTS) == 4
+    assert facts.load(con, "ACME", FACTS) == 5
     assert facts.annual_value(con, "ACME", "Revenues", "2025-12-31") == 1_250_000_000
     assert facts.annual_value(con, "ACME", "Assets", "2025-12-31") == 900_000_000
 

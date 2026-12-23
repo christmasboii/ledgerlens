@@ -44,7 +44,7 @@ def test_fiscal_value_and_fact_tool(con, index):
     assert facts.fiscal_value(con, "AMD", "revenue", 2025)["value"] == 1_250_000_000
     tb = Toolbox(index, con)
     out = tb.call("get_financial_fact", {"ticker": "amd", "metric": "revenue", "fiscal_year": 2025})
-    assert out.startswith("[S1]") and "1.25e+09" in out
+    assert out.startswith("[S1]") and "1,250,000,000 USD" in out
     assert "not in the index" in tb.call("get_financial_fact", {"ticker": "TSLA", "metric": "revenue", "fiscal_year": 2025})
     assert tb.call("calculate", {"expression": "1/0"}).startswith("error")
 
@@ -72,7 +72,7 @@ def test_agent_loop_calls_tools_and_keeps_only_real_citations(con, index):
     assert a.value == 12.0 and a.steps == 3
     assert a.citations == ["S1", "S2"] and a.sources["S1"]["type"] == "xbrl"
     tool_msgs = [m for m in llm.requests[1]["messages"] if m["role"] == "tool"]
-    assert len(tool_msgs) == 2 and "1.116e+09" in tool_msgs[1]["content"]
+    assert len(tool_msgs) == 2 and "1,116,000,000 USD" in tool_msgs[1]["content"]
 
 
 def test_agent_stops_at_step_budget(con, index):

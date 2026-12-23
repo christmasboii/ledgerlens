@@ -95,3 +95,19 @@ def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fisca
     # Revenue: some filers also tag a part of it (General Mills' joint ventures as "Revenues", American Express'
     # fee income as contract revenue), so the company total is the largest of the candidates.
     return max(found, key=lambda f: f["value"]) if found else None
+
+
+def comparative_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, current: dict) -> float | None:
+    """Prior-year value of `metric` as shown in the same 10-K as `current` (a fiscal_value result), so a
+    restated prior year is compared on the same basis as the current year. Annual (duration) metrics only."""
+    spec = METRICS[metric]
+    for concepts in ([current["concept"]], spec["concepts"]):   # same tag first, then the metric's other tags
+        row = con.execute(
+            """SELECT max(value) FROM facts
+               WHERE ticker = ? AND accession = ? AND unit = ? AND list_contains(?, concept)
+                 AND year(CAST(end_date AS DATE)) = year(CAST(? AS DATE)) - 1
+                 AND date_diff('day', CAST(start_date AS DATE), CAST(end_date AS DATE)) BETWEEN 350 AND 380""",
+            [ticker.upper(), current["accession"], spec["unit"], concepts, current["end_date"]]).fetchone()
+        if row[0] is not None:
+            return row[0]
+    return None

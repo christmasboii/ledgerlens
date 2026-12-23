@@ -9,7 +9,7 @@ import duckdb
 
 from . import companies
 from .evals.scoring import parse_number
-from .facts import METRICS, fiscal_value
+from .facts import METRICS, comparative_value, fiscal_value
 
 DIRECT = ["revenue", "net_income", "operating_income", "rnd", "operating_cash_flow", "capex",
           "total_assets", "cash", "long_term_debt", "eps_diluted", "gross_profit", "total_liabilities"]
@@ -37,14 +37,15 @@ def xbrl_questions(con: duckdb.DuckDBPyConnection, years: dict[str, list[int]], 
                                            f"(the year ended {f['end_date']})? Answer in {unit}.",
                                "gold_value": f["value"] / scale, "gold_unit": unit, "tol_rel": 0.01,
                                "source": f"XBRL {f['concept']} {f['accession']}"})
-            rev, prev = fiscal_value(con, t, "revenue", fy), fiscal_value(con, t, "revenue", fy - 1)
+            rev = fiscal_value(con, t, "revenue", fy)
+            prev = comparative_value(con, t, "revenue", rev) if rev else None
             ni, oi = fiscal_value(con, t, "net_income", fy), fiscal_value(con, t, "operating_income", fy)
-            if rev and prev and prev["value"]:
+            if rev and prev:
                 derived.append({"set": "xbrl", "kind": "derived:revenue_growth", "ticker": t, "fiscal_year": fy,
                                 "question": f"By what percentage did {name}'s total revenue change from fiscal year "
                                             f"{fy - 1} to fiscal year {fy}? Answer as a percentage with one decimal.",
-                                "gold_value": (rev["value"] / prev["value"] - 1) * 100, "gold_unit": "percent",
-                                "tol_abs": 0.3, "source": "XBRL revenue, two years"})
+                                "gold_value": (rev["value"] / prev - 1) * 100, "gold_unit": "percent",
+                                "tol_abs": 0.3, "source": f"XBRL revenue, both years from {rev['accession']}"})
             if rev and ni and rev["value"]:
                 derived.append({"set": "xbrl", "kind": "derived:net_margin", "ticker": t, "fiscal_year": fy,
                                 "question": f"What was {name}'s net profit margin (net income attributable to the "

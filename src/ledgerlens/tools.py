@@ -117,5 +117,6 @@ class Toolbox:
         if not f:
             return f"no reported {metric} for {t} FY{fiscal_year}"
         sid = self._add_source({"type": "xbrl", "ticker": t, "metric": metric, "fiscal_year": int(fiscal_year), **f})
+        shown = f"{f['value']:,.2f}" if f["unit"] == "USD/shares" else f"{f['value']:,.0f}"   # exact, not rounded
         return (f"[{sid}] {t} {METRICS[metric]['label']} for the fiscal year ended {f['end_date']}: "
-                f"{f['value']:,.4g} {f['unit']} (XBRL {f['concept']}, filing {f['accession']})")
+                f"{shown} {f['unit']} (XBRL {f['concept']}, filing {f['accession']})")
