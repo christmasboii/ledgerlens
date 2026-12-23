@@ -15,12 +15,12 @@ Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% again
 | --- | --- | --- | --- | --- | --- | --- |
 | Model alone | 5% (5/110) | 16% (8/50) | 100% (20/20) | 44% | 0% of correct | 1.9 |
 | Plain search-and-answer | 20% (22/110) | 16% (8/50) | 95% (19/20) | 69% | 83% of correct | 12.8 |
-| Agent, text search only | 70% (76/108) | 55% (26/47) | 100% (20/20) | 12% | 87% of correct | 15.3 |
+| Agent, text search only | 70% (77/110) | 54% (27/50) | 100% (20/20) | 12% | 88% of correct | 15.3 |
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 60% (30/50) | 100% (20/20) | 1% | 85% of correct | 5.9 |
 
-**Pending:** 5 "Agent, text search only" answers (2 SEC-figure, 3 FinanceBench) crashed in the first run and will be rerun once the GPU is free, so that row covers 175 of 180 questions.
+All 720 answers (180 questions x 4 systems) are in. Five "Agent, text search only" questions crashed in the first run, four on a calculator bug and one on an Ollama server error. They were rerun after the bug was fixed.
 
-The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed. The original marking was:
+The automatic marking was corrected after the first run and applied identically to all four systems. Clear declines ("Tesla is not among the companies I can provide information about") now count as refusals, 54.03% and 0.5403 now match, and a year mentioned in a sentence no longer counts as the answer. Judge verdicts were not changed. The original marking was as follows (without those five reruns, so 175 questions in the text-only row):
 
 | System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
 | --- | --- | --- | --- | --- | --- | --- |
