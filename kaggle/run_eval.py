@@ -23,8 +23,11 @@ import time
 from pathlib import Path
 
 MODEL = os.environ.get("LEDGERLENS_MODEL", "qwen3.5:9b")
-WORK = Path("/kaggle/working")
-OUT = WORK / "out"
+ON_KAGGLE = Path("/kaggle/input").exists()
+# Locally (laptop): run from the repo root, `python kaggle/run_eval.py`; outputs go to runs/compare/out.
+WORK = Path("/kaggle/working") if ON_KAGGLE else Path(__file__).resolve().parents[1]
+OUT = WORK / "out" if ON_KAGGLE else WORK / "runs" / "compare" / "out"
+OUT_REL = "out" if ON_KAGGLE else "runs/compare/out"
 OUT.mkdir(parents=True, exist_ok=True)
 LOG = open(OUT / "run.log", "a", buffering=1)
 
@@ -46,24 +49,25 @@ def sh(cmd, env=None, check=True):
     return r.stdout
 
 
-# --- inputs: the private dataset holds the code archive and two data folders -------------------------------
-src = Path(glob.glob("/kaggle/input/*/ledgerlens-src.tar.gz")[0]).parent
-for name in ("data", "data_dev"):
-    if not (WORK / name).exists():
-        shutil.copytree(src / name, WORK / name)
-sh(f"mkdir -p {WORK}/code && tar xzf {src}/ledgerlens-src.tar.gz -C {WORK}/code")
-sh(f"pip install -q -e {WORK}/code")
-
-# --- Ollama ---------------------------------------------------------------------------------------------------
-if not shutil.which("ollama"):
-    sh("apt-get -qq update && apt-get -qq install -y zstd > /dev/null", check=False)
-    sh("curl -fsSL https://ollama.com/install.sh | sh")
-subprocess.Popen("ollama serve > /kaggle/working/out/ollama.log 2>&1", shell=True)
-time.sleep(8)
-sh(f"ollama pull {MODEL} && ollama pull nomic-embed-text")
+if ON_KAGGLE:
+    # --- inputs: the private dataset holds the code archive and two data folders ---------------------------
+    src = Path(glob.glob("/kaggle/input/*/ledgerlens-src.tar.gz")[0]).parent
+    for name in ("data", "data_dev"):
+        if not (WORK / name).exists():
+            shutil.copytree(src / name, WORK / name)
+    sh(f"mkdir -p {WORK}/code && tar xzf {src}/ledgerlens-src.tar.gz -C {WORK}/code")
+    sh(f"pip install -q -e {WORK}/code")
+    # --- Ollama ---------------------------------------------------------------------------------------------
+    if not shutil.which("ollama"):
+        sh("apt-get -qq update && apt-get -qq install -y zstd > /dev/null", check=False)
+        sh("curl -fsSL https://ollama.com/install.sh | sh")
+    subprocess.Popen("ollama serve > /kaggle/working/out/ollama.log 2>&1", shell=True)
+    time.sleep(8)
+    sh(f"ollama pull {MODEL} && ollama pull nomic-embed-text")
 log(sh("nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv", check=False))
 
-LL = f"cd {WORK} && python -m ledgerlens.cli"
+LL = f'cd {"/d " if os.name == "nt" else ""}"{WORK}" && "{sys.executable}" -m ledgerlens.cli'
+
 
 
 def acc(path, system="agent"):
@@ -75,7 +79,8 @@ def acc(path, system="agent"):
 # --- 1. practice set ---------------------------------------------------------------------------------------------
 if not (WORK / "data_dev" / "vectors.npy").exists():
     sh(f"{LL} --data data_dev embed")
-shutil.copy(WORK / "data_dev" / "vectors.npy", OUT / "data_dev_vectors.npy")
+if ON_KAGGLE:
+    shutil.copy(WORK / "data_dev" / "vectors.npy", OUT / "data_dev_vectors.npy")
 dev = dict(LEDGERLENS_SCOPE="dev")
 qs = [json.loads(l) for l in open(WORK / "data_dev" / "dev_questions.jsonl")]
 half = lambda q: int(hashlib.sha1(q["id"].encode()).hexdigest(), 16) % 2   # 0 = decision, 1 = held out
@@ -86,7 +91,7 @@ for name, h in (("decide", 0), ("holdout", 1)):
                 f.write(json.dumps(q) + "\n")
 for v in ("v1", "v2"):
     sh(f"{LL} --data data_dev eval --model {MODEL} --system agent --questions data_dev/decide_questions.jsonl "
-       f"--out out/decide_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
+       f"--out {OUT_REL}/decide_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
 d1, d2 = acc(OUT / "decide_v1.jsonl"), acc(OUT / "decide_v2.jsonl")
 log(f"decision half: v1 {d1[0]}/{d1[1]}, v2 {d2[0]}/{d2[1]}")
 decision = {"decide_v1": d1, "decide_v2": d2, "v2_wins": d2[0] > d1[0]}
@@ -96,15 +101,15 @@ decision = {"decide_v1": d1, "decide_v2": d2, "v2_wins": d2[0] > d1[0]}
 if decision["v2_wins"]:
     for v in ("v1", "v2"):
         sh(f"{LL} --data data_dev eval --model {MODEL} --system agent --questions data_dev/holdout_questions.jsonl "
-           f"--out out/holdout_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
+           f"--out {OUT_REL}/holdout_{v}.jsonl", env={**dev, "LEDGERLENS_AGENT": v})
     decision["holdout_v1"], decision["holdout_v2"] = acc(OUT / "holdout_v1.jsonl"), acc(OUT / "holdout_v2.jsonl")
     (OUT / "decision.json").write_text(json.dumps(decision, indent=1))
     log(f"held-out half: v1 {decision['holdout_v1']}, v2 {decision['holdout_v2']}")
     for v in ("v1", "v2"):
-        sh(f"{LL} --data data eval --model {MODEL} --system agent --out out/test_{v}.jsonl",
+        sh(f"{LL} --data data eval --model {MODEL} --system agent --out {OUT_REL}/test_{v}.jsonl",
            env={"LEDGERLENS_AGENT": v})
     for v in ("v1", "v2"):
-        log(sh(f"{LL} report out/test_{v}.jsonl", check=False))
+        log(sh(f"{LL} report {OUT_REL}/test_{v}.jsonl", check=False))
 else:
     log("v2 did not beat v1 on the decision half; nothing else run (pre-registered rule)")
 log("done")

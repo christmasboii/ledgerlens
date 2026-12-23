@@ -56,9 +56,9 @@ TOOL_SPECS = {
         "type": "function", "function": {
             "name": "get_financial_fact",
             "description": "Exact figure the company reported to the SEC (XBRL) for one fiscal year. Metrics: "
-                           + ", ".join(METRICS) + ". Values are in USD (EPS in USD per share).",
+                           + ", ".join(METRICS_V1) + ". Values are in USD (EPS in USD per share).",
             "parameters": {"type": "object", "properties": {
-                "ticker": {"type": "string"}, "metric": {"type": "string", "enum": list(METRICS)},
+                "ticker": {"type": "string"}, "metric": {"type": "string", "enum": list(METRICS_V1)},
                 "fiscal_year": {"type": "integer"}},
                 "required": ["ticker", "metric", "fiscal_year"]}}},
     "calculate": {
@@ -86,7 +86,7 @@ class Toolbox:
         names = ["search_filings", "calculate"] + (["get_financial_fact"] if self.use_facts else [])
         out = [copy.deepcopy(TOOL_SPECS[n]) for n in names]
         for s in out:
-            if s["function"]["name"] == "get_financial_fact":
+            if s["function"]["name"] == "get_financial_fact" and self.version != "v1":   # v1 keeps the original spec
                 fn = s["function"]
                 fn["description"] = ("Exact figure the company reported to the SEC (XBRL) for one fiscal year. Metrics: "
                                      + ", ".join(self.metrics()) + ". Values are in USD (EPS in USD per share). "

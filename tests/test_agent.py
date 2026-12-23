@@ -180,3 +180,9 @@ def test_trace_records_tool_calls_and_evidence(con, index):
     assert evidence_retrieved(q, a) is False
     a.trace[0]["chunk_ids"] += f" {doc}-p3-0"
     assert evidence_retrieved(q, a) is True
+
+
+def test_v1_fact_tool_spec_is_the_original(con, index):
+    from ledgerlens.tools import TOOL_SPECS
+    spec = next(s for s in Toolbox(index, con, version="v1").specs() if s["function"]["name"] == "get_financial_fact")
+    assert spec["function"]["description"] == TOOL_SPECS["get_financial_fact"]["function"]["description"]
