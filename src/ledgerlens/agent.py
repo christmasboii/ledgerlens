@@ -13,15 +13,22 @@ ANSWER_FORMAT = (
     'Finish with ONLY a JSON object: {"answer": "<one or two sentences>", "value": <the key number in the '
     'unit the question asks for, or null>, "citations": ["S1", ...], "refused": <true|false>}.')
 
-RULES = f"""You are LedgerLens, a careful financial analyst. You answer questions about these companies only:
-{", ".join(f"{n} ({t})" for t, (n, _) in companies.COMPANIES.items())}.
+RULES_TEMPLATE = """You are LedgerLens, a careful financial analyst. You answer questions about these companies only:
+{companies}.
 Rules:
 - Use the tools. Every number in your answer must come from a tool result; cite its source id.
 - Do arithmetic with the calculate tool, never in your head.
 - Give numbers in the unit the question asks for (for example USD millions).
 - Refuse (refused: true) if the question asks for investment advice, predictions of future results,
   a company not listed, or information the filings do not contain. Do not guess.
-{ANSWER_FORMAT}"""
+""" + ANSWER_FORMAT
+
+
+def rules() -> str:
+    return RULES_TEMPLATE.replace("{companies}", ", ".join(f"{n} ({t})" for t, (n, _) in companies.scope().items()))
+
+
+RULES = rules()  # the test-scope prompt, kept for reference
 
 
 @dataclass
@@ -71,7 +78,7 @@ def parse_answer(text: str) -> Answer:
 
 
 def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int = 8) -> Answer:
-    msgs = [{"role": "system", "content": RULES}, {"role": "user", "content": question}]
+    msgs = [{"role": "system", "content": rules()}, {"role": "user", "content": question}]
     t0, ptok, ctok = time.perf_counter(), 0, 0
     for step in range(1, max_steps + 1):
         last = step == max_steps
@@ -98,7 +105,7 @@ def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int = 8) -> Answe
 
 def run_closed_book(llm, question: str) -> Answer:
     t0 = time.perf_counter()
-    sys = RULES.replace("Use the tools. Every number in your answer must come from a tool result; cite its source id.",
+    sys = rules().replace("Use the tools. Every number in your answer must come from a tool result; cite its source id.",
                         "You have no tools or documents; answer from memory.").replace(
         "Do arithmetic with the calculate tool, never in your head.", "Show no working.")
     r = llm.chat([{"role": "system", "content": sys}, {"role": "user", "content": question}])
@@ -114,7 +121,7 @@ def run_plain_rag(llm, index, question: str, k: int = 5, max_chars: int = 1200) 
     ctx = "\n\n".join(f"[S{i + 1}] {h['ticker']} FY{h.get('fiscal_year')} 10-K "
                       f"{'page ' + str(h['page']) if h.get('page') is not None else 'Item ' + h['item']}:\n"
                       f"{h['text'][:max_chars]}" for i, h in enumerate(hits))
-    sys = RULES.replace("Use the tools. Every number in your answer must come from a tool result; cite its source id.",
+    sys = rules().replace("Use the tools. Every number in your answer must come from a tool result; cite its source id.",
                         "Answer only from the passages below; cite their ids.").replace(
         "Do arithmetic with the calculate tool, never in your head.", "Do any arithmetic carefully.")
     r = llm.chat([{"role": "system", "content": sys}, {"role": "user", "content": f"Passages:\n{ctx}\n\nQuestion: {question}"}])

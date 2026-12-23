@@ -96,8 +96,8 @@ class Toolbox:
             return f"error: {e}"
 
     def search_filings(self, query: str, ticker: str | None = None, fiscal_year: int | None = None) -> str:
-        if ticker and ticker.upper() not in companies.COMPANIES:
-            return f"error: {ticker} is not in the index. Companies: {', '.join(companies.COMPANIES)}"
+        if ticker and ticker.upper() not in companies.scope():
+            return f"error: {ticker} is not in the index. Companies: {', '.join(companies.scope())}"
         hits = self.index.search(query, k=self.k, ticker=ticker, fiscal_year=int(fiscal_year) if fiscal_year else None)
         if not hits:
             return "no passages found"
@@ -111,7 +111,7 @@ class Toolbox:
 
     def get_financial_fact(self, ticker: str, metric: str, fiscal_year: int) -> str:
         t = ticker.upper()
-        if t not in companies.COMPANIES:
+        if t not in companies.scope():
             return f"error: {ticker} is not in the index"
         if metric not in METRICS:
             return f"error: unknown metric {metric}; choose from {', '.join(METRICS)}"

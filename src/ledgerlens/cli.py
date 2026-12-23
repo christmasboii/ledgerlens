@@ -55,6 +55,9 @@ def cmd_fetch_fb(a):
     fb = a.data / "financebench"
     download_financebench(fb)
     qs = financebench_questions(fb / "financebench_open_source.jsonl", n=a.n)
+    if a.dev:
+        from .questions import financebench_dev_questions
+        qs += financebench_dev_questions(fb / "financebench_open_source.jsonl", n_test=a.n)
     docs = sorted({q["doc_name"] for q in qs})
     download_financebench(fb, docs)
     print(f"{len(qs)} questions, {len(docs)} PDFs in {fb / 'pdfs'}")
@@ -76,7 +79,7 @@ def cmd_index(a):
             jobs = []
             for pdf in sorted((fb / "pdfs").glob("*.pdf")) if fb.exists() else []:
                 d = info.get(pdf.stem, {})
-                t = companies.FB_TO_TICKER.get(d.get("company"))
+                t = companies.FB_TO_TICKER_ALL.get(d.get("company"))
                 if t:
                     jobs.append((pdf, pool.submit(pdf_chunks, pdf, pdf.stem, t, int(d["doc_period"]))))
             for pdf, job in jobs:   # results in file order, so the index is the same on every run
@@ -99,6 +102,11 @@ def cmd_questions(a):
     xq = xbrl_questions(con, years, n_direct=a.direct, n_derived=a.derived)
     fq = financebench_questions(a.data / "financebench" / "financebench_open_source.jsonl", n=a.fb)
     rq = refusal_questions()
+    if a.dev:
+        from .questions import financebench_dev_questions
+        dq = financebench_dev_questions(a.data / "financebench" / "financebench_open_source.jsonl", n_test=a.fb)
+        write_jsonl(dq, a.data / "dev_questions.jsonl")
+        print(f"{len(dq)} practice questions -> {a.data / 'dev_questions.jsonl'} (run with LEDGERLENS_SCOPE=dev)")
     write_jsonl(xq + fq + rq, a.data / "questions.jsonl")
     print(f"{len(xq)} SEC-figure, {len(fq)} FinanceBench ({sum(q['scoring'] == 'numeric' for q in fq)} numeric), "
           f"{len(rq)} refusal -> {a.data / 'questions.jsonl'}")
@@ -145,7 +153,7 @@ def cmd_eval(a):
     llm = OllamaChat(model=a.model)
     idx = _load_index(a)
     con = duckdb.connect(str(a.data / "facts.duckdb"), read_only=True)
-    qs = [q for q in read_jsonl(a.data / "questions.jsonl") if not a.set or q["set"] in a.set]
+    qs = [q for q in read_jsonl(a.questions or a.data / "questions.jsonl") if not a.set or q["set"] in a.set]
     out = Path(a.out or f"runs/{llm.model.replace(':', '_')}/results.jsonl")
     for system in a.system:
         run(system, qs, llm, idx, con, out, limit=a.limit)
@@ -185,6 +193,7 @@ def main(argv=None):
     f.set_defaults(fn=cmd_fetch)
     fb = sub.add_parser("fetch-fb", help="download FinanceBench questions and the PDFs they need")
     fb.add_argument("-n", type=int, default=50)
+    fb.add_argument("--dev", action="store_true", help="also fetch the PDFs for the practice (dev) questions")
     fb.set_defaults(fn=cmd_fetch_fb)
     ix = sub.add_parser("index", help="merge EDGAR and FinanceBench chunks; --embed adds dense vectors")
     ix.add_argument("--embed", action="store_true")
@@ -193,6 +202,7 @@ def main(argv=None):
     qq.add_argument("--direct", type=int, default=70)
     qq.add_argument("--derived", type=int, default=40)
     qq.add_argument("--fb", type=int, default=50)
+    qq.add_argument("--dev", action="store_true", help="also write the practice set, data/dev_questions.jsonl")
     qq.set_defaults(fn=cmd_questions)
     for name, fn in (("trial", cmd_trial), ("eval", cmd_eval)):
         s = sub.add_parser(name)
@@ -205,6 +215,7 @@ def main(argv=None):
             s.add_argument("--set", nargs="*", help="xbrl financebench refusal (default all)")
             s.add_argument("--limit", type=int)
             s.add_argument("--out")
+            s.add_argument("--questions", type=Path, help="question file (default data/questions.jsonl)")
         s.set_defaults(fn=fn)
     rs = sub.add_parser("rescore", help="re-mark saved answers with the current rules; calls no model")
     rs.add_argument("results", type=Path)

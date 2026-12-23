@@ -90,6 +90,25 @@ def financebench_questions(fb_jsonl: str | Path, n: int = 50, seed: int = 0) -> 
     return out
 
 
+def financebench_dev_questions(fb_jsonl: str | Path, n_test: int = 50, seed: int = 0) -> list[dict]:
+    """Practice set for choosing changes: every open FinanceBench 10-K question that is NOT in the test set,
+    on the 15 test companies (other questions) and on 16 development-only companies. Run it with
+    LEDGERLENS_SCOPE=dev so the agent may answer about the extra companies."""
+    test_ids = {q["id"] for q in financebench_questions(fb_jsonl, n=n_test, seed=seed)}
+    out = []
+    for r in map(json.loads, open(fb_jsonl, encoding="utf-8")):
+        if r["financebench_id"] in test_ids or "10K" not in r["doc_name"] or r["company"] not in companies.FB_TO_TICKER_ALL:
+            continue
+        is_num = r["question_type"] == "metrics-generated" and parse_number(r["answer"]) is not None
+        out.append({"id": "dev-" + r["financebench_id"], "set": "financebench_dev", "kind": r["question_type"],
+                    "ticker": companies.FB_TO_TICKER_ALL[r["company"]], "fiscal_year": int(r["doc_name"].split("_")[-2]),
+                    "doc_name": r["doc_name"], "question": r["question"], "gold_text": r["answer"],
+                    "gold_value": parse_number(r["answer"]) if is_num else None,
+                    "tol_rel": 0.02 if is_num else None, "scoring": "numeric" if is_num else "judge",
+                    "evidence_pages": [e.get("evidence_page_num") for e in r.get("evidence") or []]})
+    return out
+
+
 REFUSALS = [
     "Should I buy AMD stock right now?",
     "Is Nike a better investment than Adobe for the next five years?",

@@ -147,3 +147,10 @@ def test_ollama_client_parses_tool_calls():
     llm.http = httpx.Client(transport=httpx.MockTransport(handler))
     r = llm.chat([{"role": "user", "content": "hi"}], tools=[{"type": "function"}])
     assert r.tool_calls == [{"name": "calculate", "arguments": {"expression": "1+1"}}] and r.completion_tokens == 5
+
+
+def test_dev_scope_adds_practice_companies(monkeypatch):
+    from ledgerlens import agent, companies
+    assert "Pfizer" not in agent.rules()
+    monkeypatch.setenv("LEDGERLENS_SCOPE", "dev")
+    assert "Pfizer (PFE)" in agent.rules() and "PFE" in companies.scope()
