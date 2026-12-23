@@ -69,3 +69,16 @@ def test_rescore_keeps_judge_verdicts_and_crashes(tmp_path):
     res = rescore(src, qs, out)
     assert [json.loads(l)["correct"] for l in open(out, encoding="utf-8")] == [True, True, False]
     assert [c[0] for c in res["changes"]["agent"]] == ["a"]
+
+
+def test_blank_answers_never_reach_the_judge(tmp_path):
+    class YesJudge:
+        def chat(self, *a, **k):
+            raise AssertionError("judge was asked about a blank answer")
+    q = {"id": "j", "set": "financebench", "scoring": "judge", "gold_text": "No"}
+    assert not score(q, Answer("  "), YesJudge())["correct"]
+    src, out = tmp_path / "r.jsonl", tmp_path / "o.jsonl"
+    src.write_text(json.dumps({"system": "agent", "id": "j", "answer": "", "value": None, "refused": False,
+                               "error": None, "correct": True, "method": "judge"}), encoding="utf-8")
+    assert rescore(src, [q], out)["changes"] == {"agent": [("j", True, False, False, False)]}
+    assert json.loads(out.read_text(encoding="utf-8"))["correct"] is False

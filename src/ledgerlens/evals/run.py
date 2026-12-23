@@ -86,6 +86,8 @@ def score(q: dict, a: Answer, judge_llm=None) -> dict:
             elif stated_as_percent(v, a.answer):
                 ok = value_matches(v / 100, q["gold_value"], scale_free=False, **tol)
         return {"correct": ok, "refused": False, "method": "numeric"}
+    if not a.answer.strip():   # the judge has passed blank answers, so it is not asked
+        return {"correct": False, "refused": False, "method": "blank"}
     if judge_llm is None:
         return {"correct": None, "refused": False, "method": "judge-missing"}
     return {"correct": judge(judge_llm, q["question"], q.get("gold_text", ""), a.answer), "refused": False,
@@ -124,14 +126,19 @@ def run(system: str, questions: list[dict], llm, index, con, out_path: str | Pat
 
 
 def rescore(results_path: str | Path, questions: list[dict], out_path: str | Path) -> dict:
-    """Re-mark saved answers with the current rules, without calling a model. Judge verdicts are kept as saved."""
+    """Re-mark saved answers with the current rules, without calling a model. Judge verdicts are kept as
+    saved, except that a blank answer is always wrong."""
     qs = {q["id"]: q for q in questions}
     rows, changes, skipped = [], defaultdict(list), []
     for r in map(json.loads, open(results_path, encoding="utf-8")):
         q = qs[r["id"]]
         if not r.get("error"):   # a crashed question stays wrong
             if q.get("scoring") == "judge":
-                if r["correct"] is None:
+                if not r["answer"].strip() and not r["refused"]:
+                    if r["correct"]:
+                        changes[r["system"]].append((r["id"], True, False, False, False))
+                    r = {**r, "correct": False, "method": "blank"}
+                elif r["correct"] is None:
                     skipped.append((r["system"], r["id"]))
             else:
                 # The saved row keeps the outcome, not the model's own refused flag, so a saved refusal stays one.

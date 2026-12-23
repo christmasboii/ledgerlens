@@ -15,7 +15,11 @@ def rows(path):
     if not path.exists():   # not reached before the time cap
         return []
     with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f]
+        rs = [json.loads(line) for line in f]
+    for r in rs:
+        if r["method"] == "judge" and not r["answer"].strip():   # the judge passed some blank answers
+            r["correct"] = False
+    return rs
 
 
 def drop_crashes(d):
@@ -54,10 +58,12 @@ def summary(d, v2_dir):
                    f"{sum(bool(b['correct']) for _, b in both)}/{n} | {len(up)} | {len(down)} |")
         details += [f"- {label}, wrong to right: {', '.join(up) or 'none'}",
                     f"- {label}, right to wrong: {', '.join(down) or 'none'}"]
+    blank = [i for i, r in v3.items() if not r["answer"].strip()]
     calcs = [t for r in v3.values() for t in r.get("trace") or [] if t["tool"] == "calculate"]
     rejected = sum("did not come from" in t["result"] for t in calcs)
     out += ["", *details, "",
             f"- Calculations: {len(calcs)}, of which {rejected} were rejected for a number that was never looked up",
+            f"- Blank v3 answers, counted as wrong: {', '.join(blank) or 'none'}",
             f"- Still crashed after one retry: {', '.join(i for i, r in v3.items() if r.get('error')) or 'none'}",
             f"- Not finished by v3 ({len(missing)}): {', '.join(missing) or 'none'}"]
     (d / "summary.md").write_text("\n".join(out) + "\n", encoding="utf-8")
