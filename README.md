@@ -1,6 +1,6 @@
 # LedgerLens
 
-**A free, local agent that answers analyst questions about 15 US companies from their SEC filings. Every number is cited and checked against the figures the company reported to the SEC.**
+**A free, local agent that answers analyst questions about 15 US companies from their SEC filings. It looks figures up in the companies' own SEC data, does its arithmetic with a calculator tool and cites its sources.**
 
 It runs on a laptop GPU (RTX 4060, 8 GB) through [Ollama](https://ollama.com) with an open model, so it needs no paid API key. It is scored against two simpler systems on the same questions:
 
@@ -9,7 +9,9 @@ It runs on a laptop GPU (RTX 4060, 8 GB) through [Ollama](https://ollama.com) wi
 
 ## Results
 
-Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% against 16% for plain search-and-answer with the same model.** The SEC-figure questions are generated from the same XBRL data the full agent looks up, so its 100% there shows that the lookup works, not that it reasons better.
+### Headline: the first run
+
+Model: `qwen3.5:9b` on the laptop GPU. **The headline is FinanceBench: 60% against 16% for plain search-and-answer with the same model.** This is the first version of the agent (v1), scored before anyone had read its mistakes on these questions. The SEC-figure questions are generated from the same XBRL data the full agent looks up, so its 100% there shows that the lookup works, not that it reasons better.
 
 | System | SEC-figure questions | FinanceBench | Correct refusals | Wrong refusals on answerable | Answers with a valid citation | Median seconds |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -29,7 +31,31 @@ The automatic marking was corrected after the first run and applied identically 
 | Agent, text search only | 72% (78/108) | 55% (26/47) | 50% (10/20) | 7% | 87% of correct | 15.3 |
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 58% (29/50) | 75% (15/20) | 1% | 86% of correct | 5.9 |
 
-Test sets (built by `ledgerlens questions`):
+### After studying the first run's errors
+
+Agent v2, now the default, can look up 16 more statement items (current liabilities, inventory, cost of revenue and so on), is given standard ratio definitions, and may take 12 steps instead of 8. Both versions were run again on the same laptop GPU:
+
+| Question set | Agent v1 | Agent v2 |
+| --- | --- | --- |
+| Practice questions, decision half | 61% (19/31) | 77% (24/31) |
+| Practice questions, held-out half | 68% (21/31) | 74% (23/31) |
+| Test: FinanceBench | 66% (33/50) | 70% (35/50) |
+| Test: SEC-figure questions | 100% (110/110) | 100% (110/110) |
+| Test: correct refusals | 100% (20/20) | 100% (20/20) |
+
+How to read it:
+
+- **The 70% is not an unseen-test result.** v2's fixes were chosen after reading v1's errors on those same 50 questions, so the first run's 60% stays the headline.
+- **The held-out half is the fairest comparison**, because nobody had looked at its 31 answers before the run. v2 got 23 against 21, which is too small a gap to prove it is better.
+- **Scores move between runs.** v1 got 30 of 50 on FinanceBench in the first run and 33 in this one, so a difference of about 3 can be noise.
+
+The practice questions are 62 other FinanceBench 10-K questions, none of them in the test set, split in half by a hash of their id. The rule was fixed before the run: v2 had to win the decision half before the other sets were run. One v1 question hit an Ollama server error and was right when rerun. One v2 question crashed twice and counts as wrong.
+
+**Known fault in v2:** it sometimes types a figure into the calculator that it never looked up. That happened in at least 5 of its 15 wrong FinanceBench answers. Agent v3 (opt-in, set `LEDGERLENS_AGENT=v3`) makes the calculator reject any number that did not come from a tool result, the question or an earlier calculation, and shortens old tool results so that long conversations fit the model's context. **v3's accuracy has not been measured yet.** Replaying v2's saved test calculations through the rule (`scripts/replay_v3.py`) would have blocked calculations in 5 wrong answers and no right ones, but that can't show whether the agent would then find the correct figure.
+
+### Test sets
+
+Built by `ledgerlens questions`:
 
 - **110 SEC-figure questions**, marked automatically: 70 ask for a reported figure (revenue, net income, capex, EPS and so on) and 40 need a calculation (revenue growth, net and operating margin). Gold answers come from the SEC's XBRL data. Numbers count as right within 1% (0.3 percentage points for percentages).
 - **50 FinanceBench questions** on the same companies' 10-Ks ([FinanceBench](https://github.com/patronus-ai/financebench), CC BY-NC 4.0). 27 have a numeric answer and are marked automatically within 2%; the rest are marked by the local model acting as judge.
@@ -44,7 +70,7 @@ SEC EDGAR 10-K HTML --parse by Item, tables to markdown--> chunks ─┐
 FinanceBench 10-K PDFs --one chunk per page-----------------------> chunks.jsonl --> BM25 + embeddings (RRF)
 SEC XBRL company facts -------------------------------------------> DuckDB (exact reported figures)
 
-agent loop (max 8 steps, Ollama tool calling):
+agent loop (max 12 steps, 8 in v1; Ollama tool calling):
   search_filings(query, ticker?, fiscal_year?)   passages with source ids [S1]...
   get_financial_fact(ticker, metric, fiscal_year) exact figure + XBRL concept + filing id
   calculate(expression)                          safe arithmetic, no code execution
@@ -71,6 +97,8 @@ ledgerlens report runs\qwen3.5_9b\results.jsonl
 ledgerlens rescore runs\qwen3.5_9b\results.jsonl  # re-mark saved answers after a marking change; calls no model
 ```
 
+The agent version is v2 unless `LEDGERLENS_AGENT` is set to `v1` or `v3`. The headline table is v1.
+
 If the 9B model is too slow or runs out of memory, use `qwen3.5:4b`.
 
 ## Layout
@@ -88,7 +116,9 @@ src/ledgerlens/
   llm.py        Ollama chat + embedding clients; a scripted model for tests
   questions.py  the three test sets
   evals/        scoring (unit-tolerant numbers, refusal detection, LLM judge) and the resumable runner
-tests/          44 offline tests with a mini 10-K, fake SEC server and scripted model
+kaggle/         run_eval.py: the v1 against v2 comparison (used on the laptop; its Kaggle mode is untested)
+scripts/        detached laptop runs, and replay_v3.py
+tests/          50 offline tests with a mini 10-K, fake SEC server and scripted model
 ```
 
 ## Data and terms

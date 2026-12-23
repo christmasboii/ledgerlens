@@ -20,3 +20,7 @@
 - A detached script can die silently. `scripts/wait_and_eval.ps1` writes a heartbeat to `runs/wait_and_eval.heartbeat`; check that it is recent.
 - Some FinanceBench PDFs (e.g. from Adobe) use AES encryption, so pypdf needs its `crypto` extra. `index` stopped partway and left a partial `chunks.jsonl`: check its exit code and final chunk count, and never pipe it through `tail` alone.
 - Laptop comparison runs: `scripts/run_compare.ps1`. Create `runs/compare/STOP` to give the GPU back; rerun to resume.
+- Scores move between runs: the same v1 agent got 30 and then 33 of 50 on FinanceBench. Compare versions in the same session, and don't read a gap of about 3 as a gain.
+- The agent makes up calculator inputs: in at least 5 of v2's 15 FinanceBench misses it used a figure it never looked up. Check the `trace` field, not just the answer. v3 blocks this; `scripts/replay_v3.py` replays saved traces through its rule. The rule also rejects harmless constants such as 0.5 (seen in one CAGR question).
+- Every question set has now been run and its results read, including the held-out half. A new version needs new unseen questions for a clean score.
+- `financebench_id_00517` crashes v2 with an Ollama 400 error on every try, probably because the conversation outgrows the 8,192-token context.
