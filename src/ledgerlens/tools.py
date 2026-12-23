@@ -75,12 +75,13 @@ class Toolbox:
                  use_facts: bool = True, k: int = 4, max_chars: int = 1200, version: str | None = None):
         self.version = version or os.environ.get("LEDGERLENS_AGENT", "v2")
         self.trace: list[dict] = []
+        self.seen: set[float] = set()
         self.index, self.con, self.k, self.max_chars = index, facts_con, k, max_chars
         self.use_facts = use_facts and facts_con is not None
         self.sources: dict[str, dict] = {}   # "S1" -> source record, for citation checks
 
     def metrics(self) -> list[str]:
-        return METRICS_V1 if self.version == "v1" else list(METRICS)
+        return METRICS_V1 if self.version == "v1" else list(METRICS)   # v2 and v3 share the extended list
 
     def specs(self) -> list[dict]:
         names = ["search_filings", "calculate"] + (["get_financial_fact"] if self.use_facts else [])
@@ -95,6 +96,30 @@ class Toolbox:
                 fn["parameters"]["properties"]["metric"]["enum"] = self.metrics()
         return out
 
+    # --- v3: number provenance. A calculation may only use numbers that appeared in a tool result,
+    # the question, or an earlier calculation (plus a few unit constants). Stops made-up inputs.
+    CONSTANTS = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 12.0, 52.0, 100.0, 360.0, 365.0, 1000.0}
+    _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+")
+
+    def note_numbers(self, text: str) -> None:
+        for m in self._NUM.finditer(text or ""):
+            try:
+                self.seen.add(abs(float(m.group(0).replace(",", ""))))
+            except ValueError:
+                pass
+
+    def unsourced(self, expr: str) -> list[str]:
+        bad = []
+        for m in self._NUM.finditer(expr):
+            x = abs(float(m.group(0).replace(",", "")))
+            if x in self.CONSTANTS:
+                continue
+            ok = any(abs(x - y * s) <= 0.006 * max(abs(x), 1e-12)
+                     for y in self.seen for s in (1, 1e-3, 1e-6, 1e-9, 1e3, 1e6, 1e9, 0.01, 100))
+            if not ok:
+                bad.append(m.group(0))
+        return bad
+
     def _add_source(self, rec: dict) -> str:
         sid = f"S{len(self.sources) + 1}"
         self.sources[sid] = rec
@@ -103,6 +128,8 @@ class Toolbox:
     def call(self, name: str, args: dict) -> str:
         n_before = len(self.sources)
         out = self._call(name, args)
+        if not out.startswith("error"):
+            self.note_numbers(out)
         new = [self.sources[f"S{i}"] for i in range(n_before + 1, len(self.sources) + 1)]
         self.trace.append({"tool": name, "args": args, "result": out[:300],
                            "chunk_ids": " ".join(s.get("chunk_id") or "" for s in new)})
@@ -115,7 +142,13 @@ class Toolbox:
             if name == "get_financial_fact" and self.use_facts:
                 return self.get_financial_fact(**args)
             if name == "calculate":
-                return f"{safe_eval(str(args.get('expression', ''))):.6g}"
+                expr = str(args.get("expression", ""))
+                if self.version == "v3":
+                    bad = self.unsourced(expr)
+                    if bad:
+                        return (f"error: {', '.join(bad[:5])} did not come from any tool result or the question. "
+                                "Look the figure up with get_financial_fact or search_filings first; never estimate inputs.")
+                return f"{safe_eval(expr):.6g}"
             return f"error: unknown tool {name}"
         except (TypeError, ValueError, KeyError, ZeroDivisionError, SyntaxError, OverflowError) as e:
             return f"error: {e}"

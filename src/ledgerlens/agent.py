@@ -105,19 +105,45 @@ How to work:
 """
 
 
+V3_GUIDE = """
+- Every input to calculate must be a number you got from a tool result or the question. If the calculator
+  rejects a number, look that figure up; do not estimate it."""
+
+
 def agent_rules(version: str) -> str:
-    return rules() if version == "v1" else rules().replace(ANSWER_FORMAT, V2_GUIDE.strip() + "\n" + ANSWER_FORMAT)
+    if version == "v1":
+        return rules()
+    guide = V2_GUIDE.strip() + (V3_GUIDE if version == "v3" else "")
+    return rules().replace(ANSWER_FORMAT, guide + "\n" + ANSWER_FORMAT)
+
+
+def _trim_history(msgs: list[dict], budget_chars: int = 22000, keep_last: int = 4) -> None:
+    """v3: keep long tool-heavy conversations inside the model's context window by shortening older tool
+    results (the newest few stay whole). The first run crashed on one such question."""
+    total = sum(len(m.get("content") or "") for m in msgs)
+    tools = [i for i, m in enumerate(msgs) if m["role"] == "tool"]
+    for i in tools[:-keep_last]:
+        if total <= budget_chars:
+            break
+        c = msgs[i]["content"]
+        if len(c) > 500:
+            msgs[i]["content"] = c[:400] + " ... [older result shortened]"
+            total -= len(c) - len(msgs[i]["content"])
 
 
 def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int | None = None) -> Answer:
     version = getattr(toolbox, "version", "v2")
-    max_steps = max_steps or (8 if version == "v1" else 12)
+    max_steps = max_steps or (8 if version == "v1" else 12)   # v3 = v2 + number provenance + history trim
     msgs = [{"role": "system", "content": agent_rules(version)}, {"role": "user", "content": question}]
+    if hasattr(toolbox, "note_numbers"):
+        toolbox.note_numbers(question)
     t0, ptok, ctok = time.perf_counter(), 0, 0
     for step in range(1, max_steps + 1):
         last = step == max_steps
         if last:
             msgs.append({"role": "user", "content": "Tool budget used up. " + ANSWER_FORMAT})
+        if version == "v3":
+            _trim_history(msgs)
         reply = llm.chat(msgs, tools=None if last else toolbox.specs())
         ptok, ctok = ptok + reply.prompt_tokens, ctok + reply.completion_tokens
         if reply.tool_calls and not last:

@@ -186,3 +186,25 @@ def test_v1_fact_tool_spec_is_the_original(con, index):
     from ledgerlens.tools import TOOL_SPECS
     spec = next(s for s in Toolbox(index, con, version="v1").specs() if s["function"]["name"] == "get_financial_fact")
     assert spec["function"]["description"] == TOOL_SPECS["get_financial_fact"]["function"]["description"]
+
+
+def test_v3_calculator_rejects_numbers_that_were_never_looked_up(con, index):
+    tb = Toolbox(index, con, version="v3")
+    tb.note_numbers("What was AMD's revenue growth?")
+    assert "did not come from" in tb.call("calculate", {"expression": "(1250-1116)/1116*100"})
+    tb.call("get_financial_fact", {"ticker": "AMD", "metric": "revenue", "fiscal_year": 2025})
+    tb.call("get_financial_fact", {"ticker": "AMD", "metric": "revenue", "fiscal_year": 2024})
+    # looked-up values in millions or dollars, plus 100, are fine; the result can be reused
+    assert tb.call("calculate", {"expression": "(1250-1116)/1116*100"}).startswith("12.0")
+    assert tb.call("calculate", {"expression": "12.0072/2"}).startswith("6.00")
+    assert "did not come from" in tb.call("calculate", {"expression": "1250/987"})
+    # v2 is unchanged: no check
+    assert not Toolbox(index, con, version="v2").call("calculate", {"expression": "1250/987"}).startswith("error")
+
+
+def test_v3_trims_old_tool_results():
+    from ledgerlens.agent import _trim_history
+    msgs = [{"role": "system", "content": "s"}] + [{"role": "tool", "content": "x" * 6000} for _ in range(8)]
+    _trim_history(msgs)
+    assert sum(len(m["content"]) for m in msgs) <= 22000 + 6000
+    assert msgs[-1]["content"] == "x" * 6000 and msgs[1]["content"].endswith("[older result shortened]")
