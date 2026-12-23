@@ -98,7 +98,7 @@ class Toolbox:
 
     # --- v3: number provenance. A calculation may only use numbers that appeared in a tool result,
     # the question, or an earlier calculation (plus a few unit constants). Stops made-up inputs.
-    CONSTANTS = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 12.0, 52.0, 100.0, 360.0, 365.0, 1000.0}
+    CONSTANTS = {0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 12.0, 52.0, 100.0, 360.0, 365.0, 1000.0}
     _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+")
 
     def note_numbers(self, text: str) -> None:
