@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import math
 import operator
+import re
 
 import duckdb
 
@@ -34,7 +35,8 @@ def safe_eval(expr: str) -> float:
         raise ValueError(f"not allowed: {ast.dump(node)[:60]}")
     if len(expr) > 300:
         raise ValueError("expression too long")
-    return float(ev(ast.parse(expr.replace(",", ""), mode="eval")))
+    expr = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", expr)   # drop thousands separators, keep argument commas
+    return float(ev(ast.parse(expr.strip(), mode="eval")))
 
 
 TOOL_SPECS = {
@@ -90,7 +92,7 @@ class Toolbox:
             if name == "calculate":
                 return f"{safe_eval(str(args.get('expression', ''))):.6g}"
             return f"error: unknown tool {name}"
-        except (TypeError, ValueError, KeyError, ZeroDivisionError) as e:
+        except (TypeError, ValueError, KeyError, ZeroDivisionError, SyntaxError, OverflowError) as e:
             return f"error: {e}"
 
     def search_filings(self, query: str, ticker: str | None = None, fiscal_year: int | None = None) -> str:

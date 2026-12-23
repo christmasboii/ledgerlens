@@ -40,6 +40,12 @@ def test_safe_eval_allows_arithmetic_only():
             safe_eval(bad)
 
 
+def test_calculate_keeps_argument_commas_and_survives_bad_syntax(con, index):
+    assert safe_eval("round(18.5546, 1)") == 18.6 and safe_eval("round(18.5546,1)") == 18.6
+    assert safe_eval("1,234,567 + 1") == 1234568
+    assert Toolbox(index, con).call("calculate", {"expression": "12 +* 3"}).startswith("error")
+
+
 def test_fiscal_value_and_fact_tool(con, index):
     assert facts.fiscal_value(con, "AMD", "revenue", 2025)["value"] == 1_250_000_000
     tb = Toolbox(index, con)
