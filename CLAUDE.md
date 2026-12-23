@@ -18,3 +18,5 @@
 - After an eval, check the `error` field in results.jsonl: a crashed question counts as wrong. The calculator used to crash on `round(x, 1)`. To rerun a row, remove it and run `eval` again.
 - Read the marked answers of every system before trusting the scores. The first marker missed plain declines, and gave credit when a year such as 2023 was within 1% of the gold number. Change marking only for all systems at once, use `rescore`, and keep the original table.
 - A detached script can die silently. `scripts/wait_and_eval.ps1` writes a heartbeat to `runs/wait_and_eval.heartbeat`; check that it is recent.
+- Some FinanceBench PDFs (e.g. from Adobe) use AES encryption, so pypdf needs its `crypto` extra. `index` stopped partway and left a partial `chunks.jsonl`: check its exit code and final chunk count, and never pipe it through `tail` alone.
+- Laptop comparison runs: `scripts/run_compare.ps1`. Create `runs/compare/STOP` to give the GPU back; rerun to resume.
