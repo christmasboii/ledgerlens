@@ -34,6 +34,11 @@ def drop_crashes(d: Path) -> None:
             print(f"{name}: {len(rows) - len(keep)} crashed rows dropped for one retry")
 
 
+def is_blank(r: dict) -> bool:
+    # The method says 'blank' only on judged questions, so look at the answer itself. Crashes are counted apart.
+    return not r.get('error') and not str(r.get('answer') or '').strip()
+
+
 def main(d: Path) -> str:
     res = {s: load(d, f, s) for s, f in FILES.items()}
     lines = ["| System | " + " | ".join(SETS.values()) + " |", "|---" * (len(SETS) + 1) + "|"]
@@ -54,8 +59,8 @@ def main(d: Path) -> str:
                 f"- v2 right, v4 wrong: {len(b)} {' '.join(b)}", f"- v4 right, v2 wrong: {len(c)} {' '.join(c)}",
                 f"- one-sided exact McNemar p = {mcnemar_one_sided(len(b), len(c)):.3f}",
                 f"- crashes: v2 {sum(bool(v2[i].get('error')) for i in ids)}, v4 {sum(bool(v4[i].get('error')) for i in ids)}",
-                f"- blank answers: v2 {sum(v2[i].get('method') == 'blank' for i in ids)}, "
-                f"v4 {sum(v4[i].get('method') == 'blank' for i in ids)}", ""]
+                f"- blank answers: v2 {sum(is_blank(v2[i]) for i in ids)}, "
+                f"v4 {sum(is_blank(v4[i]) for i in ids)}", ""]
     ref = load(d, "refusals_v4.jsonl", "agent")
     fq = [i for i in v2 if i in v4 and v2[i]["set"] == "finqa"]
     gain = sum(v4[i]["correct"] for i in fq) - sum(v2[i]["correct"] for i in fq)
