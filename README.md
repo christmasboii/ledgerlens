@@ -7,6 +7,8 @@ It runs on a laptop GPU (RTX 4060, 8 GB) through [Ollama](https://ollama.com) wi
 - **Model alone:** the same model answering from memory.
 - **Plain search-and-answer:** retrieve the top 5 passages for the question and answer in one call.
 
+**In short:** the agent got 60% on FinanceBench in its first run, against 16% for plain search-and-answer. On 175 fresh FinQA questions that nobody had read, it got 35% against 11%.
+
 ## Results
 
 ### Headline: the first run
@@ -32,6 +34,31 @@ The automatic marking was corrected after the first run and applied identically 
 | Agent with SEC figures (LedgerLens) | 100% (110/110) | 58% (29/50) | 75% (15/20) | 1% | 86% of correct | 5.9 |
 
 The judge had also marked one blank "Agent, text search only" answer correct; blank answers now always count as wrong, and both tables are corrected for it.
+
+### Fresh test: questions nobody had read
+
+Run on 24-25 December 2026, with the questions, systems and decision rule [fixed before the run](docs/fresh_test.md). Same model and laptop GPU:
+
+| System | FinQA on 10-Ks | Unused FinanceBench |
+| --- | --- | --- |
+| Model alone | 2% (3/175) | 14% (5/36) |
+| Plain search-and-answer | 11% (19/175) | 53% (19/36) |
+| Agent v2 (default) | 35% (62/175) | 61% (22/36) |
+| Agent v4 | 38% (67/175) | 50% (18/36) |
+
+**How the set was built.** A script picked 175 questions about 10 companies from [FinQA](https://github.com/czyssrs/FinQA) (Chen et al., 2021, MIT licence), where finance experts wrote questions about annual reports. It kept a question only if every figure its answer needs appears in that year's 10-K on EDGAR. The 36 FinanceBench questions are the open ones on known companies that no earlier test had used; most are marked by the local model acting as judge.
+
+**What it shows**
+
+- **On FinQA the agent clearly beats plain search**, 62 right against 19. On the 36 FinanceBench questions its lead (22 against 19) is too small to prove anything.
+- **35% is low.** Of v2's 113 misses, 64 gave a wrong number, 25 gave no number (9 of them blank answers), 23 were refusals and 1 was a crash. At most 5 of the wrong numbers differ from the right answer only by units or sign, such as 21.98 against 0.2198.
+- **Crashes and blanks count as wrong.** v2 and v4 each crashed on one FinQA question, and again on the one retry. v2 left 10 answers blank (9 on FinQA, 1 on FinanceBench) and v4 left none.
+
+**v4 failed the rule, so v2 stays the default.** v4 asks again after a blank answer, warns about calculator inputs that no tool returned, and shortens old tool results. To replace v2 it had to pass three checks:
+
+- More FinQA questions right than v2: passed, 67 against 62, but the gain is not statistically significant (one-sided exact McNemar p = 0.09).
+- At least 19 of the 20 refusals right: passed, 20 of 20.
+- No more than 2 behind v2 on unused FinanceBench: failed, 4 behind.
 
 ### After studying the first run's errors
 
@@ -70,7 +97,9 @@ The check rejected 9 of v3's 185 calculations, across 7 questions. It blocks mad
 **Open faults:**
 
 - v3 sometimes returns a blank answer after a long search (3 of 242 questions, all counted as wrong above).
-- Fiscal-year labels can be a year late when the year ends in early January. Johnson & Johnson's fiscal 2021, which ended on 2 January 2022, is labelled 2022. Other companies with such year ends have not been checked.
+- v2 sometimes returns a blank answer (10 of 211 fresh questions). v4 fixes this but is not the default.
+
+**Fixed before the fresh test:** fiscal years that end in the first week of January used to be labelled a year late. Johnson & Johnson's fiscal 2021, which ended on 2 January 2022, was labelled 2022. The fix applies to every agent version.
 
 ### Test sets
 
@@ -116,7 +145,7 @@ ledgerlens report runs\qwen3.5_9b\results.jsonl
 ledgerlens rescore runs\qwen3.5_9b\results.jsonl  # re-mark saved answers after a marking change; calls no model
 ```
 
-The agent version is v2 unless `LEDGERLENS_AGENT` is set to `v1` or `v3`. The headline table is v1.
+The agent version is v2 unless `LEDGERLENS_AGENT` is set to `v1`, `v3` or `v4`. The headline table is v1.
 
 If the 9B model is too slow or runs out of memory, use `qwen3.5:4b`.
 
@@ -137,11 +166,11 @@ src/ledgerlens/
   evals/        scoring (unit-tolerant numbers, refusal detection, LLM judge) and the resumable runner
 kaggle/         run_eval.py: the v1 against v2 comparison (used on the laptop; its Kaggle mode is untested)
 scripts/        detached laptop runs, and replay_v3.py
-tests/          50 offline tests with a mini 10-K, fake SEC server and scripted model
+tests/          55 offline tests with a mini 10-K, fake SEC server and scripted model
 ```
 
 ## Data and terms
 
-SEC filings and XBRL data are public; requests identify themselves and stay well under the SEC's 10-per-second limit. FinanceBench is CC BY-NC 4.0, so this project is non-commercial. Raw data stays out of the repo (`data/` is git-ignored).
+SEC filings and XBRL data are public; requests identify themselves and stay well under the SEC's 10-per-second limit. FinanceBench is CC BY-NC 4.0, so this project is non-commercial. FinQA is under the MIT licence. Raw data stays out of the repo (`data/`, `data_dev/` and `data_fresh/` are git-ignored).
 
 Nothing here is investment advice; the agent is built to refuse requests for it.
