@@ -110,10 +110,17 @@ V3_GUIDE = """
   rejects a number, look that figure up; do not estimate it."""
 
 
+# v4: built from the practice and test errors already studied (v2 and v3 runs of 23 December 2026).
+V4_GUIDE = """
+- Check the year of every input before you calculate: a fact result names the date its fiscal year ended, and a
+  passage shows its report's fiscal year. A prior-year figure must be looked up for that year.
+- If the calculator warns that a number was not looked up, look it up and calculate again before answering."""
+
+
 def agent_rules(version: str) -> str:
     if version == "v1":
         return rules()
-    guide = V2_GUIDE.strip() + (V3_GUIDE if version == "v3" else "")
+    guide = V2_GUIDE.strip() + {"v3": V3_GUIDE, "v4": V4_GUIDE}.get(version, "")
     return rules().replace(ANSWER_FORMAT, guide + "\n" + ANSWER_FORMAT)
 
 
@@ -131,6 +138,10 @@ def _trim_history(msgs: list[dict], budget_chars: int = 22000, keep_last: int = 
             total -= len(c) - len(msgs[i]["content"])
 
 
+def _blank(a: Answer) -> bool:
+    return not a.answer.strip() and a.value is None and not a.refused
+
+
 def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int | None = None) -> Answer:
     version = getattr(toolbox, "version", "v2")
     max_steps = max_steps or (8 if version == "v1" else 12)   # v3 = v2 + number provenance + history trim
@@ -142,7 +153,7 @@ def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int | None = None
         last = step == max_steps
         if last:
             msgs.append({"role": "user", "content": "Tool budget used up. " + ANSWER_FORMAT})
-        if version == "v3":
+        if version in ("v3", "v4"):
             _trim_history(msgs)
         reply = llm.chat(msgs, tools=None if last else toolbox.specs())
         ptok, ctok = ptok + reply.prompt_tokens, ctok + reply.completion_tokens
@@ -155,6 +166,15 @@ def run_agent(llm, toolbox: Toolbox, question: str, max_steps: int | None = None
                              "tool_name": c["name"]})
             continue
         ans = parse_answer(reply.content)
+        if version == "v4" and _blank(ans):
+            # v3 returned blank answers after long searches; ask once more, without tools, for the answer.
+            msgs.append({"role": "assistant", "content": reply.content or ""})
+            msgs.append({"role": "user", "content": "Your reply was empty. Answer now from the tool results above. "
+                                                    + ANSWER_FORMAT})
+            _trim_history(msgs)
+            reply = llm.chat(msgs, tools=None)
+            ptok, ctok = ptok + reply.prompt_tokens, ctok + reply.completion_tokens
+            ans = parse_answer(reply.content)
         break
     ans.steps, ans.seconds = step, time.perf_counter() - t0
     ans.prompt_tokens, ans.completion_tokens = ptok, ctok

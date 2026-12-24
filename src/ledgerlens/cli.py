@@ -42,7 +42,7 @@ def cmd_fetch(a):
     with open(a.data / "edgar_chunks.jsonl", "w", encoding="utf-8") as f:
         for t in _tickers(a):
             for filing in client.filings(t, ("10-K",), limit=a.limit):
-                fy = int((filing.report_date or filing.filing_date)[:4])
+                fy = facts_mod.fiscal_year_of(filing.report_date or filing.filing_date)
                 secs = split_items(client.document(filing))
                 chunks = chunk_sections(secs, t, "10-K", filing.report_date, doc_id=filing.slug, fiscal_year=fy)
                 for c in chunks:
@@ -122,6 +122,74 @@ def cmd_questions(a):
     write_jsonl(xq + fq + rq, a.data / "questions.jsonl")
     print(f"{len(xq)} SEC-figure, {len(fq)} FinanceBench ({sum(q['scoring'] == 'numeric' for q in fq)} numeric), "
           f"{len(rq)} refusal -> {a.data / 'questions.jsonl'}")
+
+
+def cmd_fresh(a):
+    """Build the fresh test sets in --data (e.g. data_fresh) without reading them: FinQA questions on known
+    companies, the 10-Ks they need, and the unused FinanceBench questions. Reuses --main's SEC cache and facts."""
+    import hashlib
+    import shutil
+    import httpx
+    from .pdfdocs import download_financebench, load_doc_info
+    from .questions import (FINQA_RAW, figures_present, finqa_candidates, financebench_unused_questions,
+                            write_jsonl)
+    d, main = a.data, a.main
+    (d / "finqa").mkdir(parents=True, exist_ok=True)
+    rows = []
+    with httpx.Client(timeout=120, follow_redirects=True) as http:
+        for split in ("train", "dev", "test"):
+            p = d / "finqa" / f"{split}.json"
+            if not p.exists():
+                r = http.get(FINQA_RAW.format(split=split))
+                r.raise_for_status()
+                p.write_bytes(r.content)
+            rows += json.loads(p.read_text(encoding="utf-8"))
+    cands = finqa_candidates(rows, per_company=a.candidates)
+    need = sorted({(q["ticker"], q["fiscal_year"]) for q in cands})
+    client = EdgarClient(cache_dir=main / "cache")
+    texts: dict[tuple[str, int], list[str]] = {}
+    with open(d / "edgar_chunks.jsonl", "w", encoding="utf-8") as f:
+        for t in sorted({t for t, _ in need}):
+            years = {y for tt, y in need if tt == t}
+            for filing in client.filings(t, ("10-K", "10-K405"), limit=40):
+                fy = facts_mod.fiscal_year_of(filing.report_date or filing.filing_date)
+                if fy not in years or (t, fy) in texts:
+                    continue
+                try:
+                    secs = split_items(client.document(filing))
+                except Exception as e:   # a missing or unreadable old filing drops its questions, nothing else
+                    print(f"{filing.slug}: skipped ({e})")
+                    continue
+                chunks = chunk_sections(secs, t, "10-K", filing.report_date, doc_id=filing.slug, fiscal_year=fy)
+                for c in chunks:
+                    f.write(json.dumps(c.to_dict()) + "\n")
+                texts[(t, fy)] = [c.text for c in chunks]
+                print(f"{filing.slug}: FY{fy}, {len(secs)} sections, {len(chunks)} chunks")
+    kept, per = [], {}
+    for q in cands:
+        if per.get(q["ticker"], 0) < a.per_company and figures_present(q, texts.get((q["ticker"], q["fiscal_year"]), [])):
+            kept.append({k: v for k, v in q.items() if k != "figures"})
+            per[q["ticker"]] = per.get(q["ticker"], 0) + 1
+    fb = d / "financebench"
+    fb.mkdir(exist_ok=True)
+    for name in ("financebench_open_source.jsonl", "financebench_document_information.jsonl"):
+        if (main / "financebench" / name).exists() and not (fb / name).exists():
+            shutil.copy(main / "financebench" / name, fb / name)
+    download_financebench(fb)
+    fbq = financebench_unused_questions(fb / "financebench_open_source.jsonl",
+                                        load_doc_info(fb / "financebench_document_information.jsonl"))
+    download_financebench(fb, sorted({q["doc_name"] for q in fbq}))
+    if not (d / "facts.duckdb").exists():
+        shutil.copy(main / "facts.duckdb", d / "facts.duckdb")
+    out = d / "questions_fresh.jsonl"
+    write_jsonl(kept + fbq, out)
+    digest = hashlib.sha256(out.read_bytes()).hexdigest()
+    manifest = {"finqa_candidates": len(cands), "finqa_kept": len(kept), "finqa_per_company": per,
+                "filings": len(texts), "financebench_unused": len(fbq), "sha256": digest,
+                "ids": [q["id"] for q in kept + fbq]}
+    (d / "fresh_manifest.json").write_text(json.dumps(manifest, indent=1))
+    print(f"{len(kept)} FinQA of {len(cands)} candidates kept {per}; {len(fbq)} unused FinanceBench; "
+          f"{len(texts)} filings; sha256 {digest} -> {out}")
 
 
 def _load_index(a):
@@ -232,6 +300,11 @@ def main(argv=None):
             s.add_argument("--out")
             s.add_argument("--questions", type=Path, help="question file (default data/questions.jsonl)")
         s.set_defaults(fn=fn)
+    fr = sub.add_parser("fresh", help="build the fresh test sets (FinQA + unused FinanceBench) in --data")
+    fr.add_argument("--main", type=Path, default=Path("data"), help="data dir with the SEC cache and facts.duckdb")
+    fr.add_argument("--candidates", type=int, default=40, help="FinQA candidates per company")
+    fr.add_argument("--per-company", type=int, default=20, help="FinQA questions kept per company")
+    fr.set_defaults(fn=cmd_fresh)
     rs = sub.add_parser("rescore", help="re-mark saved answers with the current rules; calls no model")
     rs.add_argument("results", type=Path)
     rs.add_argument("--out", type=Path)

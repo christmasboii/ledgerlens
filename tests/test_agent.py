@@ -208,3 +208,54 @@ def test_v3_trims_old_tool_results():
     _trim_history(msgs)
     assert sum(len(m["content"]) for m in msgs) <= 22000 + 6000
     assert msgs[-1]["content"] == "x" * 6000 and msgs[1]["content"].endswith("[older result shortened]")
+
+
+# --- 24 December: fiscal-year labels, v4, fresh test sets ---
+
+def test_fiscal_year_of_early_january_year_end():
+    from ledgerlens.facts import fiscal_year_of
+    assert fiscal_year_of("2022-01-02") == 2021   # Johnson & Johnson fiscal 2021
+    assert fiscal_year_of("2023-01-28") == 2023   # Best Buy names the year by its end
+    assert fiscal_year_of("2023-12-30") == 2023
+    assert fiscal_year_of("2016-05-31") == 2016
+
+
+def test_v4_calculator_warns_but_still_answers():
+    from ledgerlens.tools import Toolbox
+    tb = Toolbox(None, None, version="v4")
+    tb.note_numbers("revenue was 1,250 and costs 1,000")
+    assert tb.call("calculate", {"expression": "1250/1000"}) == "1.25"
+    out = tb.call("calculate", {"expression": "1250/977"})
+    assert out.startswith("1.27943") and "warning: 977" in out
+    assert Toolbox(None, None, version="v2").call("calculate", {"expression": "1250/977"}) == "1.27943"
+
+
+def test_v4_asks_again_after_a_blank_answer():
+    from ledgerlens.agent import run_agent
+    from ledgerlens.llm import ScriptedLLM
+    from ledgerlens.tools import Toolbox
+    llm = ScriptedLLM(['{"answer": "", "value": null, "citations": [], "refused": false}',
+                       '{"answer": "It was 5.", "value": 5, "citations": [], "refused": false}'])
+    a = run_agent(llm, Toolbox(None, None, version="v4"), "What was it?")
+    assert a.value == 5
+    llm2 = ScriptedLLM(['{"answer": "", "value": null, "citations": [], "refused": false}'])
+    assert run_agent(llm2, Toolbox(None, None, version="v2"), "What was it?").answer == ""
+
+
+def test_finqa_candidates_percent_and_filter():
+    from ledgerlens.questions import figures_present, finqa_candidates
+    rows = [{"id": "ADBE/2015/page_40.pdf-1", "filename": "ADBE/2015/page_40.pdf",
+             "qa": {"question": "what was the percentage change in revenue?", "answer": "14.1%",
+                    "exe_ans": 0.14102, "program": "subtract(5829, 5108), divide(#0, 5108)"}},
+            {"id": "ADBE/2015/page_41.pdf-2", "filename": "ADBE/2015/page_41.pdf",
+             "qa": {"question": "is it greater?", "answer": "yes", "exe_ans": "yes", "program": "greater(1, 2)"}},
+            {"id": "XYZ/2015/page_1.pdf-1", "filename": "XYZ/2015/page_1.pdf",
+             "qa": {"question": "q", "answer": "3", "exe_ans": 3.0, "program": "add(1, 2)"}}]
+    qs = finqa_candidates(rows)
+    assert len(qs) == 1
+    q = qs[0]
+    assert abs(q["gold_value"] - 14.102) < 1e-9 and set(q["figures"]) == {"5829", "5108"}
+    assert q["question"].startswith("Adobe, fiscal year 2015 10-K:")
+    assert figures_present(q, ["Revenue was $5,829.0 million against $5,108 million"])
+    assert not figures_present(q, ["Revenue was $5,829 million against $5,1080 million"])
+    assert not figures_present(q, [])

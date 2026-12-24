@@ -100,8 +100,16 @@ METRICS: dict[str, dict] = {
 }
 
 
+def fiscal_year_of(end_date: str) -> int:
+    """Fiscal year named by a period ending on `end_date` (YYYY-MM-DD): its calendar year, except that a
+    52/53-week year ending in the first week of January belongs to the year before (Johnson & Johnson's
+    fiscal 2021 ended on 2 January 2022)."""
+    from datetime import date, timedelta
+    return (date.fromisoformat(end_date[:10]) - timedelta(days=7)).year
+
+
 def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fiscal_year: int) -> dict | None:
-    """Value of `metric` for the fiscal year whose period ends in calendar year `fiscal_year`, as first
+    """Value of `metric` for fiscal year `fiscal_year` (see fiscal_year_of), as first
     reported in a 10-K (so it matches that year's filing text, not a later restatement).
 
     Duration metrics need a ~12-month period; balance-sheet metrics are instants. Returns
@@ -112,7 +120,7 @@ def fiscal_value(con: duckdb.DuckDBPyConnection, ticker: str, metric: str, fisca
         row = con.execute(
             """SELECT value, concept, end_date, accession, filed, unit FROM facts
                WHERE ticker = ? AND concept = ? AND unit = ? AND form LIKE '10-K%'
-                 AND year(CAST(end_date AS DATE)) = ?
+                 AND year(CAST(end_date AS DATE) - INTERVAL 7 DAY) = ?
                  AND (start_date IS NULL OR date_diff('day', CAST(start_date AS DATE), CAST(end_date AS DATE)) BETWEEN 350 AND 380)
                ORDER BY end_date DESC, filed ASC LIMIT 1""",
             [ticker.upper(), concept, spec["unit"], fiscal_year]).fetchone()

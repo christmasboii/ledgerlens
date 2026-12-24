@@ -129,7 +129,7 @@ class Toolbox:
         n_before = len(self.sources)
         out = self._call(name, args)
         if not out.startswith("error"):
-            self.note_numbers(out)
+            self.note_numbers(out.split(" (warning:")[0])
         new = [self.sources[f"S{i}"] for i in range(n_before + 1, len(self.sources) + 1)]
         self.trace.append({"tool": name, "args": args, "result": out[:300],
                            "chunk_ids": " ".join(s.get("chunk_id") or "" for s in new)})
@@ -143,12 +143,15 @@ class Toolbox:
                 return self.get_financial_fact(**args)
             if name == "calculate":
                 expr = str(args.get("expression", ""))
-                if self.version == "v3":
-                    bad = self.unsourced(expr)
-                    if bad:
-                        return (f"error: {', '.join(bad[:5])} did not come from any tool result or the question. "
-                                "Look the figure up with get_financial_fact or search_filings first; never estimate inputs.")
-                return f"{safe_eval(expr):.6g}"
+                bad = self.unsourced(expr) if self.version in ("v3", "v4") else []
+                if bad and self.version == "v3":
+                    return (f"error: {', '.join(bad[:5])} did not come from any tool result or the question. "
+                            "Look the figure up with get_financial_fact or search_filings first; never estimate inputs.")
+                result = f"{safe_eval(expr):.6g}"
+                if bad:   # v4 warns instead of blocking: blocking cost as many right answers as it fixed
+                    return (f"{result} (warning: {', '.join(bad[:5])} did not come from any tool result or the "
+                            "question; look it up and recalculate if it was estimated)")
+                return result
             return f"error: unknown tool {name}"
         except (TypeError, ValueError, KeyError, ZeroDivisionError, SyntaxError, OverflowError) as e:
             return f"error: {e}"
@@ -164,7 +167,10 @@ class Toolbox:
             sid = self._add_source({"type": "passage", "chunk_id": h["chunk_id"], "doc_id": h.get("doc_id"),
                                     "page": h.get("page"), "ticker": h["ticker"]})
             where = f"page {h['page']}" if h.get("page") is not None else f"Item {h['item']}"
-            out.append(f"[{sid}] {h['ticker']} FY{h.get('fiscal_year')} 10-K, {where}:\n{h['text'][:self.max_chars]}")
+            doc = "10-K"
+            if self.version == "v4" and h.get("page") is not None and h.get("doc_id"):
+                doc = h["doc_id"]   # FinanceBench PDFs include 10-Qs and earnings releases, not only 10-Ks
+            out.append(f"[{sid}] {h['ticker']} FY{h.get('fiscal_year')} {doc}, {where}:\n{h['text'][:self.max_chars]}")
         return "\n\n".join(out)
 
     def get_financial_fact(self, ticker: str, metric: str, fiscal_year: int) -> str:

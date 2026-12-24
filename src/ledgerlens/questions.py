@@ -1,7 +1,9 @@
 """Build the three test sets: auto-marked SEC-figure questions, a FinanceBench subset, and refusals."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import random
 from pathlib import Path
 
@@ -148,3 +150,68 @@ def write_jsonl(rows: list[dict], path: str | Path) -> None:
 def read_jsonl(path: str | Path) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         return [json.loads(l) for l in f if l.strip()]
+
+
+# --- Fresh test sets (24 December 2026). Built by script and not read before the run that scores them.
+
+FINQA_RAW = "https://raw.githubusercontent.com/czyssrs/FinQA/main/dataset/{split}.json"
+_PROG_NUM = re.compile(r"(?<![#\w.])-?\d+(?:\.\d+)?(?![\w.])")
+
+
+def finqa_candidates(finqa_rows: list[dict], per_company: int = 40) -> list[dict]:
+    """FinQA questions (expert-written, about one 10-K page each) on companies in scope, in a fixed
+    pseudo-random order (sha1 of the FinQA id), at most `per_company` candidates per company. Only questions
+    with a numeric answer are kept; FinQA's yes/no questions are dropped."""
+    known = {**companies.COMPANIES, **companies.DEV_COMPANIES}
+    by: dict[str, list[dict]] = {}
+    for r in sorted(finqa_rows, key=lambda r: hashlib.sha1(r["id"].encode()).hexdigest()):
+        t, year, _ = r["filename"].split("/")
+        ans = r["qa"].get("exe_ans")
+        if t not in known or isinstance(ans, (str, bool)) or ans is None or len(by.get(t, [])) >= per_company:
+            continue
+        gold_text = str(r["qa"].get("answer") or "")
+        gold = float(ans)
+        shown = parse_number(gold_text)
+        if "%" in gold_text and shown is not None and gold != 0 and abs(gold * 100 - shown) <= 0.05 * abs(shown) + 0.051:
+            gold *= 100   # FinQA computes 0.141 for an answer written "14.1%"; keep it unrounded, in percent
+        fy = int(year)
+        by.setdefault(t, []).append({
+            "id": "finqa-" + r["id"].replace("/", "-"), "set": "finqa", "kind": "finqa", "ticker": t,
+            "fiscal_year": fy, "question": f"{companies.name(t)}, fiscal year {fy} 10-K: {r['qa']['question'].strip()}",
+            "gold_text": gold_text or f"{gold:g}", "gold_value": gold, "tol_rel": 0.02, "scoring": "numeric",
+            "figures": [m.group(0) for m in _PROG_NUM.finditer(r["qa"].get("program", "").replace("const_", "#"))]})
+    return [q for qs in by.values() for q in qs]
+
+
+def figures_present(q: dict, texts: list[str]) -> bool:
+    """True if every number the FinQA program uses appears in the fetched 10-K text for that company and
+    year (commas ignored). Drops questions whose page is not in the filing's main document."""
+    if not q["figures"] or not texts:   # nothing to check (table-only programs) or no filing: drop it
+        return False
+    blob = " ".join(texts).replace(",", "")
+    for f in q["figures"]:
+        f = f.lstrip("-")
+        pat = r"(?<![\d.])" + re.escape(f) + (r"0*" if "." in f else r"(?:\.0+)?") + r"(?!\d)(?!\.\d)"
+        if not re.search(pat, blob):
+            return False
+    return True
+
+
+def financebench_unused_questions(fb_jsonl: str | Path, doc_info: dict[str, dict], n_test: int = 50) -> list[dict]:
+    """The open FinanceBench questions used in neither the test set nor the practice set: mostly 10-Qs,
+    8-Ks and earnings releases. Companies outside the 31 known ones are left out."""
+    used = {q["id"] for q in financebench_questions(fb_jsonl, n=n_test)} | \
+           {q["id"][4:] for q in financebench_dev_questions(fb_jsonl, n_test=n_test)}
+    out = []
+    for r in map(json.loads, open(fb_jsonl, encoding="utf-8")):
+        t = companies.FB_TO_TICKER_ALL.get(r["company"])
+        if r["financebench_id"] in used or not t:
+            continue
+        is_num = r["question_type"] == "metrics-generated" and parse_number(r["answer"]) is not None
+        out.append({"id": "fbnew-" + r["financebench_id"], "set": "financebench_unused", "kind": r["question_type"],
+                    "ticker": t, "fiscal_year": int(doc_info[r["doc_name"]]["doc_period"]), "doc_name": r["doc_name"],
+                    "question": r["question"], "gold_text": r["answer"],
+                    "gold_value": parse_number(r["answer"]) if is_num else None,
+                    "tol_rel": 0.02 if is_num else None, "scoring": "numeric" if is_num else "judge",
+                    "evidence_pages": [e.get("evidence_page_num") for e in r.get("evidence") or []]})
+    return out
