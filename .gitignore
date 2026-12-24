@@ -6,4 +6,5 @@ data/
 runs/
 *.duckdb
 data_dev/
+data_fresh/
 kaggle/build/
